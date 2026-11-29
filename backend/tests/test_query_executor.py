@@ -112,3 +112,55 @@ def test_with_timeout_of_zero_or_negative_still_eventually_raises(seeded_engine)
         execute_query_with_timeout("SELECT 1", seeded_engine, timeout_seconds=0.001)
     except QueryTimeoutError:
         pass
+
+
+# --- Step 8: cancellation on the psycopg2 (Postgres) driver shape -----------
+#
+# The sqlite-only tests above prove cancellation works end to end against a
+# real runaway query, using sqlite3's .interrupt(). psycopg2 connections
+# expose .cancel() instead (see _cancel_raw_connection's docstring) - these
+# tests prove that branch is actually exercised, with no live Postgres
+# server involved: a bare object with a `.cancel()` method stands in for
+# the real psycopg2 connection, since _cancel_raw_connection only ever
+# calls methods by name and never imports or type-checks against psycopg2
+# itself.
+
+
+class _FakePsycopg2Connection:
+    """Mimics the one thing _cancel_raw_connection cares about on a real
+    psycopg2 connection: a callable, no-argument .cancel() method. Deliberately
+    has no .interrupt(), so a test using this proves the .cancel() branch (not
+    sqlite3's .interrupt() branch) is what actually ran."""
+
+    def __init__(self) -> None:
+        self.cancel_called = False
+
+    def cancel(self) -> None:
+        self.cancel_called = True
+
+
+def test_cancel_raw_connection_calls_cancel_when_available():
+    from app.core.query_executor import _cancel_raw_connection
+
+    conn = _FakePsycopg2Connection()
+    _cancel_raw_connection(conn)
+    assert conn.cancel_called is True
+
+
+def test_cancel_raw_connection_swallows_an_error_from_cancel():
+    # cancellation is explicitly best-effort (see the module docstring); a
+    # driver-level error calling .cancel() must never propagate and fail
+    # the request that was already timing out.
+    from app.core.query_executor import _cancel_raw_connection
+
+    class _BrokenConnection:
+        def cancel(self) -> None:
+            raise RuntimeError("connection already closed")
+
+    _cancel_raw_connection(_BrokenConnection())  # must not raise
+
+
+def test_cancel_raw_connection_does_nothing_for_an_object_with_neither_method():
+    from app.core.query_executor import _cancel_raw_connection
+
+    _cancel_raw_connection(object())  # must not raise

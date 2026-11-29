@@ -12,6 +12,18 @@ calls it lives in app/core/correction_loop.py, not here — this module
 stays limited to "turn a prompt into a SQL string", regardless of which
 prompt.
 
+Step 8 adds a `dialect` parameter to both prompts: the model is told which
+SQL dialect to target (SQLite locally, PostgreSQL/Neon in production), so
+it never has a reason to write a dialect-specific construct (SQLite's
+`DATE('now', '-7 days')`, say) against a database that doesn't support it.
+This is a proactive fix on top of the already-working reactive one — a
+dialect mismatch that still slips through fails to parse or execute
+against the target engine, which self-correction already retries via
+UnsafeSQLError/QueryExecutionError — so getting this wrong is a quality
+issue, not a safety one. The dialect string passed in should be the same
+one app.core.sql_safety.dialect_for_engine() computed for the connected
+engine, so the model is told the truth about what it's writing for.
+
 Both prompts instruct the model to respond with ONLY a SQL statement, no
 markdown fencing or commentary, but models don't always comply, so
 extract_sql() strips common wrapping (```sql fences, a trailing semicolon)
@@ -33,6 +45,8 @@ Rules:
 - Use ONLY the tables and columns shown in the schema below. Never invent a table or column name.
 - Write exactly one SQL statement. Do not include explanations, comments, or markdown formatting.
 - Only SELECT statements are allowed. Never write INSERT, UPDATE, DELETE, DROP, or ALTER.
+- Write {dialect} SQL. Use only syntax, functions, and date/string handling that {dialect} \
+supports — never another dialect's equivalents.
 
 SCHEMA:
 {schema}
@@ -49,6 +63,8 @@ Rules:
 - Use ONLY the tables and columns shown in the schema below. Never invent a table or column name.
 - Write exactly one SQL statement. Do not include explanations, comments, or markdown formatting.
 - Only SELECT statements are allowed. Never write INSERT, UPDATE, DELETE, DROP, or ALTER.
+- Write {dialect} SQL. Use only syntax, functions, and date/string handling that {dialect} \
+supports — never another dialect's equivalents.
 
 SCHEMA:
 {schema}
@@ -70,32 +86,37 @@ _CODE_FENCE_RE = re.compile(r"^```(?:sql)?\s*|\s*```$", re.IGNORECASE | re.MULTI
 # Matches stray markup such as "</comment>" that models sometimes emit.
 _TAG_RE = re.compile(r"</?[A-Za-z][^>\n]*>")
 
+# sqlglot dialect names (what dialect_for_engine() returns) -> a human-
+# readable name for the prompt text. Falls back to the raw dialect string
+# itself for anything not listed here, so an unmapped dialect still
+# produces a sensible (if less polished) prompt instead of failing.
+_DIALECT_DISPLAY_NAMES = {
+    "sqlite": "SQLite",
+    "postgres": "PostgreSQL",
+}
+
+
+def _display_dialect(dialect: str) -> str:
+    """Human-readable dialect name for prompt text."""
+    return _DIALECT_DISPLAY_NAMES.get(dialect, dialect)
+
 
 def build_prompt(
-    question: str, schema: SchemaSnapshot, only_tables: list[str] | None = None
-) -> str:
-    """Render the prompt sent to the LLM. Exposed separately so Step 4's
-    self-correction loop can reuse it when building a retry prompt."""
-    schema_text = schema.to_prompt_text(only_tables=only_tables)
-    return SQL_GENERATION_PROMPT.format(schema=schema_text, question=question)
-
-
-def build_correction_prompt(
     question: str,
     schema: SchemaSnapshot,
-    failed_sql: str,
-    error_message: str,
     only_tables: list[str] | None = None,
+    dialect: str = "sqlite",
 ) -> str:
-    """Render the retry prompt used by Step 4's self-correction loop,
-    carrying forward the same table selection as the original attempt so
-    the model sees a consistent view of the schema across retries."""
+    """Render the prompt sent to the LLM. Exposed separately so Step 4's
+    self-correction loop can reuse it when building a retry prompt.
+
+    `dialect` is a sqlglot dialect name (e.g. "sqlite", "postgres") — the
+    same value app.core.sql_safety.dialect_for_engine() returns for the
+    connected engine. Defaults to "sqlite" to match this project's local
+    default database, not because sqlite is in any way privileged."""
     schema_text = schema.to_prompt_text(only_tables=only_tables)
-    return CORRECTION_PROMPT.format(
-        schema=schema_text,
-        question=question,
-        failed_sql=failed_sql,
-        error_message=error_message,
+    return SQL_GENERATION_PROMPT.format(
+        schema=schema_text, question=question, dialect=_display_dialect(dialect)
     )
 
 
@@ -123,18 +144,41 @@ def extract_sql(raw_response: str) -> str:
     return "\n".join(kept).strip()
 
 
+def build_correction_prompt(
+    question: str,
+    schema: SchemaSnapshot,
+    failed_sql: str,
+    error_message: str,
+    only_tables: list[str] | None = None,
+    dialect: str = "sqlite",
+) -> str:
+    """Render the retry prompt used by Step 4's self-correction loop,
+    carrying forward the same table selection as the original attempt so
+    the model sees a consistent view of the schema across retries. See
+    build_prompt() for what `dialect` expects."""
+    schema_text = schema.to_prompt_text(only_tables=only_tables)
+    return CORRECTION_PROMPT.format(
+        schema=schema_text,
+        question=question,
+        failed_sql=failed_sql,
+        error_message=error_message,
+        dialect=_display_dialect(dialect),
+    )
+
+
 def generate_sql(
     question: str,
     schema: SchemaSnapshot,
     llm: LLMClient,
     only_tables: list[str] | None = None,
+    dialect: str = "sqlite",
 ) -> str:
     """
     Question + schema -> SQL string. No execution, no retry — that is
     app.core.correction_loop's job. Raises SQLGenerationError if the model
-    returns nothing usable.
+    returns nothing usable. See build_prompt() for what `dialect` expects.
     """
-    prompt = build_prompt(question, schema, only_tables=only_tables)
+    prompt = build_prompt(question, schema, only_tables=only_tables, dialect=dialect)
     raw_response = llm.generate(prompt)
     sql = extract_sql(raw_response)
     if not sql:
@@ -149,16 +193,23 @@ def generate_corrected_sql(
     failed_sql: str,
     error_message: str,
     only_tables: list[str] | None = None,
+    dialect: str = "sqlite",
 ) -> str:
     """
     Like generate_sql(), but prompts with the previous attempt and its
     exact error so the model corrects the specific problem instead of
     generating blind. Raises SQLGenerationError if the model returns
     nothing usable — exactly like generate_sql(), so callers (the
-    correction loop) can treat both the same way.
+    correction loop) can treat both the same way. See build_prompt() for
+    what `dialect` expects.
     """
     prompt = build_correction_prompt(
-        question, schema, failed_sql, error_message, only_tables=only_tables
+        question,
+        schema,
+        failed_sql,
+        error_message,
+        only_tables=only_tables,
+        dialect=dialect,
     )
     raw_response = llm.generate(prompt)
     sql = extract_sql(raw_response)

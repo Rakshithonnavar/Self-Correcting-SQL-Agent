@@ -32,6 +32,13 @@ Scope and safety boundaries, deliberately drawn here:
     valid severity" never changes between attempt 1 and attempt 3 of the
     same request, so, like allowed_tables, it's computed once per request
     rather than recomputed per attempt.
+  - Step 8's `dialect` (also computed once, below) is passed into both
+    generate_sql() and generate_corrected_sql() so the model is told which
+    SQL dialect to target on every attempt, not just the guardrail that
+    already used it. This is a proactive fix: a dialect mismatch that
+    still slips through remains a correctable error (it fails to parse or
+    execute against the connected engine), so this loop's existing safety
+    net covers it either way.
   - LLM-provider failures (quota exceeded, auth, unavailable, empty
     response) and SQLGenerationError (nothing usable extracted from the
     raw response) are NOT retried here. They propagate immediately, same
@@ -152,7 +159,7 @@ def generate_and_execute_with_correction(
         for table_name, table in schema.tables.items()
     }
 
-    sql = generate_sql(question, schema, llm, only_tables=only_tables)
+    sql = generate_sql(question, schema, llm, only_tables=only_tables, dialect=dialect)
     attempts: list[CorrectionAttempt] = []
 
     for attempt_number in range(1, max_attempts + 1):
@@ -189,6 +196,7 @@ def generate_and_execute_with_correction(
                 failed_sql=attempted_sql,
                 error_message=error_message,
                 only_tables=only_tables,
+                dialect=dialect,
             )
         else:
             truncated = result.row_count > max_rows

@@ -148,3 +148,60 @@ def test_generate_corrected_sql_raises_on_empty_response(simple_schema):
         generate_corrected_sql(
             "question", simple_schema, llm, failed_sql="SELECT 1", error_message="some error"
         )
+
+
+# --- Step 8: dialect-aware prompts -------------------------------------------
+
+
+def test_build_prompt_defaults_to_sqlite(simple_schema):
+    prompt = build_prompt("question", simple_schema)
+    assert "Write SQLite SQL." in prompt
+
+
+def test_build_prompt_names_the_requested_dialect(simple_schema):
+    prompt = build_prompt("question", simple_schema, dialect="postgres")
+    assert "Write PostgreSQL SQL." in prompt
+    assert "Write SQLite SQL." not in prompt
+
+
+def test_build_prompt_falls_back_to_the_raw_dialect_string_when_unmapped(simple_schema):
+    # An unlisted sqlglot dialect still produces a usable prompt instead of
+    # raising — the display-name mapping is a cosmetic nicety, not a guard.
+    prompt = build_prompt("question", simple_schema, dialect="mysql")
+    assert "Write mysql SQL." in prompt
+
+
+def test_build_correction_prompt_names_the_requested_dialect(simple_schema):
+    prompt = build_correction_prompt(
+        "question",
+        simple_schema,
+        failed_sql="SELECT * FROM asets",
+        error_message="no such table",
+        dialect="postgres",
+    )
+    assert "Write PostgreSQL SQL." in prompt
+
+
+def test_generate_sql_passes_the_dialect_into_the_prompt(simple_schema):
+    llm = FakeLLMClient(response="SELECT 1")
+    generate_sql("question", simple_schema, llm, dialect="postgres")
+    assert "Write PostgreSQL SQL." in llm.calls[0]
+
+
+def test_generate_sql_defaults_to_sqlite_when_dialect_is_not_passed(simple_schema):
+    llm = FakeLLMClient(response="SELECT 1")
+    generate_sql("question", simple_schema, llm)
+    assert "Write SQLite SQL." in llm.calls[0]
+
+
+def test_generate_corrected_sql_passes_the_dialect_into_the_prompt(simple_schema):
+    llm = FakeLLMClient(response="SELECT 1")
+    generate_corrected_sql(
+        "question",
+        simple_schema,
+        llm,
+        failed_sql="SELECT * FROM asets",
+        error_message="no such table",
+        dialect="postgres",
+    )
+    assert "Write PostgreSQL SQL." in llm.calls[0]

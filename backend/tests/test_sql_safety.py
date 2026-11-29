@@ -138,9 +138,39 @@ def test_dialect_for_engine_maps_known_sqlalchemy_dialects():
     assert dialect_for_engine(sqlite_engine) == "sqlite"
 
 
+def test_dialect_for_engine_maps_postgresql_to_sqlglots_postgres_name():
+    # Step 8: Postgres/Neon support. create_engine() never opens a network
+    # connection, so this (and every test in this file) runs with no
+    # Postgres server reachable, no Neon connection string, and no live
+    # database involved - exactly the "no live infrastructure needed"
+    # testing this guardrail module is designed for.
+    from sqlalchemy import create_engine
+
+    postgres_engine = create_engine("postgresql+psycopg2://user:pass@localhost/db")
+    assert dialect_for_engine(postgres_engine) == "postgres"
+
+
 def test_result_is_re_serialized_in_the_requested_dialect():
     rewritten = assert_safe_sql("SELECT * FROM assets", ALLOWED, max_rows=10, dialect="sqlite")
     assert "assets" in rewritten.lower()
+
+
+def test_assert_safe_sql_accepts_valid_sql_in_the_postgres_dialect():
+    # Pure sqlglot parsing/serialization - no live Postgres needed.
+    rewritten = assert_safe_sql(
+        "SELECT * FROM assets WHERE name = 'x'", ALLOWED, max_rows=10, dialect="postgres"
+    )
+    assert "assets" in rewritten.lower()
+    assert "LIMIT 11" in rewritten
+
+
+def test_assert_safe_sql_rejects_a_malformed_statement_in_the_postgres_dialect():
+    # Same statement-level guarantee Step 5 already proved for SQLite,
+    # exercised with dialect="postgres" so Step 8 doesn't lose it: a
+    # statement that genuinely doesn't parse is still rejected rather than
+    # silently waved through, whichever dialect it's parsed as.
+    with pytest.raises(UnsafeSQLError, match="could not be parsed"):
+        assert_safe_sql("SELECT * FORM assets", ALLOWED, max_rows=10, dialect="postgres")
 
 
 # --- Step 6 (Phase 2): known-value validation -------------------------------
