@@ -11,7 +11,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import routes_query
+from app.api import routes_query, routes_schema
 from app.api.errors import register_exception_handlers
 from app.config import get_settings
 
@@ -33,6 +33,7 @@ app.add_middleware(
 register_exception_handlers(app)
 
 app.include_router(routes_query.router)
+app.include_router(routes_schema.router)
 
 
 @app.get("/health")

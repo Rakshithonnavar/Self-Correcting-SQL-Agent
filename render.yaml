@@ -1,0 +1,62 @@
+# Step 8 (Phase 2): Render deploy config for the FastAPI backend.
+#
+# This is a Render "Blueprint" — committing it lets Render create/update the
+# service by reading this file (New -> Blueprint, point it at this repo)
+# instead of clicking through the dashboard by hand. It only describes the
+# backend/ service; Step 9's frontend gets its own entry here once it exists.
+#
+# Security note: no secret value is ever written into this file. Every
+# sensitive var below has `sync: false`, which tells Render "this variable
+# exists, but its value is set once in the Render dashboard, not stored in
+# git" — exactly like .env is never committed locally (see .gitignore).
+#
+# Zero-cost note: `plan: free` matches this project's zero-cost constraint.
+# Render's free web services spin down after a period with no traffic and
+# take a few seconds to wake on the next request — the same cold-start
+# trade-off Neon's free tier already has, and worth mentioning in the demo
+# README (Step 10) rather than a surprise during a live walkthrough.
+
+services:
+  - type: web
+    name: sql-agent-backend
+    runtime: python
+    plan: free
+    region: virginia # closest Render region to Neon's AWS us-east-1
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    # $PORT is injected by Render at runtime; it is NOT the same thing as
+    # this app's own (currently unused) Settings.port field, and binding to
+    # 0.0.0.0 (not 127.0.0.1) is required for Render's network to reach it.
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      # --- Secrets: set these once in the Render dashboard, never in git ---
+      - key: DATABASE_URL # postgresql+psycopg2://...neon.tech/neondb?sslmode=require
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      # CORS_ORIGINS should be the deployed frontend's real origin (Step 9),
+      # e.g. https://sql-agent-frontend.onrender.com — a wildcard would
+      # defeat the point of CORS, so this is left for you to set per
+      # deployment rather than guessed here.
+      - key: CORS_ORIGINS
+        sync: false
+
+      # --- Non-secret config: safe to commit, override per environment ---
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: LOG_LEVEL
+        value: INFO
+      - key: MAX_ROWS
+        value: "100"
+      - key: QUERY_TIMEOUT_SECONDS
+        value: "10"
+      - key: MAX_CORRECTION_ATTEMPTS
+        value: "3"
+      - key: SCHEMA_SELECTION_MAX_TABLES
+        value: "6"
+      - key: SCHEMA_SAMPLE_VALUES_ENABLED
+        value: "true"
+      - key: SCHEMA_SAMPLE_VALUES_MAX_DISTINCT
+        value: "12"

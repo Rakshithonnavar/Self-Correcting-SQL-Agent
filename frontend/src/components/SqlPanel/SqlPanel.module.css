@@ -1,0 +1,92 @@
+.section {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.heading {
+  font-size: var(--font-size-heading);
+  font-weight: 600;
+  margin: 0;
+}
+
+.copyButton {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  background: #f6f7f9;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  padding: 5px 10px;
+  transition: background var(--transition-fast);
+}
+
+.copyButton:hover {
+  background: #ececf1;
+}
+
+.copyButtonCopied {
+  color: var(--color-success-text);
+  border-color: #cfefd9;
+  background: var(--color-success-bg);
+}
+
+.codeWrap {
+  display: flex;
+  overflow-x: auto;
+}
+
+.lineNumbers {
+  flex-shrink: 0;
+  padding: 16px 10px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code);
+  line-height: 1.7;
+  color: #c3c7d1;
+  background: #fbfbfc;
+  border-right: 1px solid var(--color-border-subtle);
+  user-select: none;
+}
+
+.code {
+  margin: 0;
+  padding: 16px 20px;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code);
+  line-height: 1.7;
+  color: #2a2e37;
+  background: #fbfbfc;
+  white-space: pre;
+  flex: 1;
+}
+
+.tokenKeyword {
+  color: #8b5cf6;
+  font-weight: 600;
+}
+
+.tokenString {
+  color: #15803d;
+}
+
+.tokenNumber {
+  color: #b45309;
+}
+
+.tokenComment {
+  color: #94a3b8;
+  font-style: italic;
+}
