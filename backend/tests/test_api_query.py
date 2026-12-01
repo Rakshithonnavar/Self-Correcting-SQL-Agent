@@ -274,6 +274,88 @@ def test_query_endpoint_reports_zero_rows_as_false_when_rows_exist(client):
     assert response.json()["zero_rows"] is False
 
 
+# --- Step 9 Phase 2: execution trace, built from real measurements -------
+
+
+def test_query_endpoint_includes_a_trace_with_real_stages_and_a_success_attempt(client):
+    test_client, _ = client
+    response = test_client.post("/query", json={"question": "show me all assets"})
+    body = response.json()
+
+    trace = body["trace"]
+    stage_names = [stage["name"] for stage in trace["stages"]]
+    # sample_value_population is enabled by default (Settings default), so
+    # all three pre-loop stages should be present and in pipeline order.
+    assert stage_names == ["schema_introspection", "table_selection", "sample_value_population"]
+    assert all(stage["duration_ms"] >= 0 for stage in trace["stages"])
+
+    assert len(trace["attempts"]) == 1
+    assert trace["attempts"][0]["stage"] == "success"
+    assert trace["attempts"][0]["error"] is None
+    assert trace["attempts"][0]["duration_ms"] >= 0
+
+    assert trace["total_duration_ms"] >= 0
+    # The total covers the whole handler, so it can never be smaller than
+    # any single stage or attempt it contains.
+    assert trace["total_duration_ms"] >= max(
+        [s["duration_ms"] for s in trace["stages"]] + [a["duration_ms"] for a in trace["attempts"]]
+    )
+
+
+def test_query_endpoint_trace_omits_sample_value_population_when_disabled():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE assets (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"))
+        conn.execute(text("INSERT INTO assets (id, name) VALUES (1, 'payments-api')"))
+
+    fake_llm = FakeLLMClient(response="SELECT * FROM assets")
+    app.dependency_overrides[get_engine] = lambda: engine
+    app.dependency_overrides[get_llm_client] = lambda: fake_llm
+    app.dependency_overrides[get_settings] = lambda: Settings(schema_sample_values_enabled=False)
+    try:
+        test_client = TestClient(app)
+        response = test_client.post("/query", json={"question": "show me all assets"})
+    finally:
+        app.dependency_overrides.clear()
+
+    stage_names = [stage["name"] for stage in response.json()["trace"]["stages"]]
+    assert stage_names == ["schema_introspection", "table_selection"]
+
+
+def test_query_endpoint_trace_records_every_correction_attempt(client):
+    test_client, fake_llm = client
+    responses = iter(["SELECT * FROM asets", "SELECT * FROM assets"])
+    fake_llm._responder = lambda _prompt: next(responses)
+    fake_llm._response = None
+
+    response = test_client.post("/query", json={"question": "show me all assets"})
+    trace = response.json()["trace"]
+
+    assert len(trace["attempts"]) == 2
+    assert trace["attempts"][0]["attempt_number"] == 1
+    assert trace["attempts"][0]["stage"] == "validation"
+    assert trace["attempts"][0]["error"] is not None
+    assert trace["attempts"][1]["attempt_number"] == 2
+    assert trace["attempts"][1]["stage"] == "success"
+    assert trace["attempts"][1]["error"] is None
+
+
+def test_query_endpoint_trace_is_present_even_when_every_attempt_fails(client):
+    test_client, fake_llm = client
+    fake_llm._response = "DELETE FROM assets"
+
+    response = test_client.post("/query", json={"question": "anything"})
+    trace = response.json()["trace"]
+
+    assert len(trace["attempts"]) >= 1
+    assert all(a["stage"] == "validation" for a in trace["attempts"])
+    assert trace["total_duration_ms"] >= 0
+
+
 def test_query_endpoint_requires_question_field(client):
     # Uses the overridden `client` fixture (not a bare TestClient) so this
     # test checks ONLY request validation, without also exercising the

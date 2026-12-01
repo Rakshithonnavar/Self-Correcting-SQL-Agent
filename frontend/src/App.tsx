@@ -1,5 +1,6 @@
 import { useState } from "react";
 import styles from "./App.module.css";
+import { ExecutionTrace } from "./components/ExecutionTrace/ExecutionTrace";
 import { Header } from "./components/Header/Header";
 import { QueryInput } from "./components/QueryInput/QueryInput";
 import { ResultsTable } from "./components/ResultsTable/ResultsTable";
@@ -123,6 +124,8 @@ export default function App() {
               </div>
 
               <SqlPanel sql={data.sql} />
+
+              <ExecutionTrace trace={data.trace} />
 
               {data.error ? (
                 <ErrorState

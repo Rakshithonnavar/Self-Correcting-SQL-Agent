@@ -55,16 +55,32 @@ an HTTP error: it's reported in the response body's `error` field with a
 existed. The `attempts` field tells the caller how many tries it took (1
 means it worked first try; anything higher means self-correction kicked
 in).
+
+Step 9 Phase 2 adds `trace`: a real, measured record of what this request
+actually did, for the UI's execution-trace panel. Every stage in it is
+timed with time.monotonic() around the real call - schema introspection,
+table selection, sample-value population, and (from
+correction_loop.CorrectionAttempt, which times each attempt itself) every
+generate/validate/execute attempt - and nothing is added, estimated, or
+reshaped afterward. Sample-value population only appears when
+settings.schema_sample_values_enabled is True, because that's the only
+case where it actually ran; a stage the request didn't perform is simply
+absent from the list; this project's own design principle (never show
+fabricated status or trace data) rules out a disabled/zero placeholder
+entry instead.
 """
 
 from __future__ import annotations
+
+import time
+from dataclasses import dataclass
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.engine import Engine
 
 from app.config import Settings, get_settings
-from app.core.correction_loop import generate_and_execute_with_correction
+from app.core.correction_loop import CorrectionAttempt, generate_and_execute_with_correction
 from app.core.errors import EmptySchemaError
 from app.core.llm_client import LLMClient
 from app.core.schema_introspector import get_schema_snapshot, populate_sample_values
@@ -79,6 +95,43 @@ class QueryRequest(BaseModel):
     question: str
 
 
+class StageTrace(BaseModel):
+    """One pre-loop pipeline stage's real, measured cost. `name` is one of
+    "schema_introspection", "table_selection", or "sample_value_population" -
+    plain, literal labels for what actually ran, not a reframing of it."""
+
+    name: str
+    duration_ms: float
+
+
+class AttemptTrace(BaseModel):
+    """One correction-loop attempt, mirroring
+    core.correction_loop.CorrectionAttempt exactly - this route does not
+    add anything beyond what that dataclass already measured. `stage` is
+    "success" or whichever guardrail/execution stage actually failed
+    ("validation", "execution", "timeout"); `error` is the real message fed
+    back to the model, or None when this attempt succeeded."""
+
+    attempt_number: int
+    stage: str
+    duration_ms: float
+    error: str | None = None
+
+
+class ExecutionTrace(BaseModel):
+    """The full, real record of one request's pipeline run. `stages` holds
+    the pre-loop work (schema introspection, table selection, sample-value
+    population); `attempts` holds the correction loop's own attempts, in
+    order. `total_duration_ms` is the measured wall-clock span of the
+    entire handler, not a sum of the parts (LLM calls inside the loop are
+    real time too, and this way the total always matches what the caller
+    actually waited for)."""
+
+    stages: list[StageTrace] = []
+    attempts: list[AttemptTrace] = []
+    total_duration_ms: float
+
+
 class QueryResponse(BaseModel):
     question: str
     sql: str
@@ -89,6 +142,37 @@ class QueryResponse(BaseModel):
     attempts: int = 1
     truncated: bool = False
     zero_rows: bool = False
+    trace: ExecutionTrace
+
+
+@dataclass
+class _Timer:
+    """Tiny helper so each pre-loop stage is timed the same way: a `with`
+    block that appends one real StageTrace on exit. Kept local to this
+    module - it has nothing to do with the correction loop's own per-
+    attempt timing, which correction_loop.py does itself."""
+
+    name: str
+    stages: list[StageTrace]
+    _started: float = 0.0
+
+    def __enter__(self) -> _Timer:
+        self._started = time.monotonic()
+        return self
+
+    def __exit__(self, *_exc_info: object) -> None:
+        self.stages.append(
+            StageTrace(name=self.name, duration_ms=(time.monotonic() - self._started) * 1000)
+        )
+
+
+def _attempt_trace(attempt: CorrectionAttempt) -> AttemptTrace:
+    return AttemptTrace(
+        attempt_number=attempt.attempt_number,
+        stage=attempt.stage,
+        duration_ms=attempt.duration_ms,
+        error=attempt.error,
+    )
 
 
 @router.post("/query", response_model=QueryResponse)
@@ -98,22 +182,30 @@ def run_query(
     llm: LLMClient = Depends(get_llm_client),
     settings: Settings = Depends(get_settings),
 ) -> QueryResponse:
-    schema = get_schema_snapshot(engine)
+    request_started = time.monotonic()
+    stages: list[StageTrace] = []
+
+    with _Timer("schema_introspection", stages):
+        schema = get_schema_snapshot(engine)
     if not schema.table_names():
         raise EmptySchemaError(
             "The connected database has no tables. Seed or migrate it before querying."
         )
 
-    only_tables = select_relevant_tables(
-        request.question, schema, max_tables=settings.schema_selection_max_tables
-    )
-    if settings.schema_sample_values_enabled:
-        populate_sample_values(
-            engine,
-            schema,
-            only_tables=only_tables,
-            max_distinct=settings.schema_sample_values_max_distinct,
+    with _Timer("table_selection", stages):
+        only_tables = select_relevant_tables(
+            request.question, schema, max_tables=settings.schema_selection_max_tables
         )
+
+    if settings.schema_sample_values_enabled:
+        with _Timer("sample_value_population", stages):
+            populate_sample_values(
+                engine,
+                schema,
+                only_tables=only_tables,
+                max_distinct=settings.schema_sample_values_max_distinct,
+            )
+
     outcome = generate_and_execute_with_correction(
         question=request.question,
         schema=schema,
@@ -125,12 +217,19 @@ def run_query(
         timeout_seconds=settings.query_timeout_seconds,
     )
 
+    trace = ExecutionTrace(
+        stages=stages,
+        attempts=[_attempt_trace(attempt) for attempt in outcome.attempts],
+        total_duration_ms=(time.monotonic() - request_started) * 1000,
+    )
+
     if outcome.result is None:
         return QueryResponse(
             question=request.question,
             sql=outcome.final_sql,
             error=outcome.error,
             attempts=outcome.attempt_count,
+            trace=trace,
         )
 
     return QueryResponse(
@@ -142,4 +241,5 @@ def run_query(
         attempts=outcome.attempt_count,
         truncated=outcome.truncated,
         zero_rows=outcome.result.row_count == 0,
+        trace=trace,
     )

@@ -52,7 +52,17 @@ for local development (see `backend/app/config.py`).
 - Full responsive layout (desktop/tablet/mobile), loading/empty/error states, accessible labels
   and focus states throughout.
 
-**Deliberately not yet implemented** (Phase 2, per the agreed plan): the agent execution trace
-and the measured per-attempt/per-stage timing it depends on. The backend doesn't instrument those
-stages yet, and this project's own design principle is to never display trace or status data that
-wasn't actually measured — so that panel waits until there's something real to show.
+## What's implemented (Phase 2)
+
+- **Execution trace panel**: a real, measured record of exactly what the backend did for this
+  request — schema introspection, table selection, and (when enabled) sample-value population as
+  timed pre-loop stages, plus every self-correction attempt labeled with the real guardrail/
+  execution outcome that produced it (`validation`, `execution`, `timeout`, or `success`) and its
+  own real duration. Every number comes from `backend/app/core/correction_loop.py` and
+  `backend/app/api/routes_query.py` timing the actual work with `time.monotonic()` — nothing here
+  is estimated, interpolated, or animated to *look* like progress. This directly follows the
+  project's own design principle: never display trace or status data that wasn't actually
+  measured.
+- `QueryResponse.trace` (new field) carries this data to the frontend; `ExecutionTrace.tsx` renders
+  it, reframed as real pipeline stages rather than a generic "tool call" timeline, since this
+  project's pipeline is a fixed sequence of deterministic steps, not an open-ended tool-using agent.

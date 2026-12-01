@@ -61,6 +61,7 @@ Scope and safety boundaries, deliberately drawn here:
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 
 from sqlalchemy.engine import Engine
@@ -78,15 +79,43 @@ from app.core.sql_safety import assert_safe_sql, dialect_for_engine
 
 _CorrectableError = (UnsafeSQLError, QueryExecutionError, QueryTimeoutError)
 
+# Step 9 Phase 2: the UI's execution trace must only ever show a stage
+# label the backend actually determined from the real exception type it
+# caught - never a guess. This is that mapping, kept in one place so the
+# route and any future consumer label a given failure identically.
+_STAGE_BY_ERROR_TYPE: dict[type[Exception], str] = {
+    UnsafeSQLError: "validation",
+    QueryExecutionError: "execution",
+    QueryTimeoutError: "timeout",
+}
+
+
+def _stage_for_error(exc: Exception) -> str:
+    for error_type, stage in _STAGE_BY_ERROR_TYPE.items():
+        if isinstance(exc, error_type):
+            return stage
+    return "execution"  # pragma: no cover - exhaustive given _CorrectableError
+
 
 @dataclass
 class CorrectionAttempt:
     """One attempt's outcome, kept for transparency: visible in logs now,
-    and the natural shape for Step 7's eval harness to report on later."""
+    and the natural shape for Step 7's eval harness to report on later.
+
+    Step 9 Phase 2 adds `stage` and `duration_ms` so the frontend's
+    execution trace can show, for each attempt, which real pipeline stage
+    it failed at (or "success") and how long that attempt actually took -
+    both measured here, in the one place that already knows the exact
+    exception each attempt raised and wraps it with a monotonic timer.
+    Never estimated, never a placeholder: a value only lands here if it
+    was actually timed or actually caught.
+    """
 
     attempt_number: int
     sql: str
     error: str | None
+    stage: str
+    duration_ms: float
 
 
 @dataclass
@@ -170,6 +199,7 @@ def generate_and_execute_with_correction(
         # rejected, and an execution/timeout failure reports what was
         # actually sent to the database.
         attempted_sql = sql
+        attempt_started = time.monotonic()
         try:
             safe_sql = assert_safe_sql(
                 sql, allowed_tables, max_rows, dialect=dialect, known_values=known_values
@@ -177,8 +207,17 @@ def generate_and_execute_with_correction(
             attempted_sql = safe_sql
             result = execute_query_with_timeout(safe_sql, engine, timeout_seconds)
         except _CorrectableError as exc:
+            duration_ms = (time.monotonic() - attempt_started) * 1000
             error_message = _failure_message(exc)
-            attempts.append(CorrectionAttempt(attempt_number, attempted_sql, error_message))
+            attempts.append(
+                CorrectionAttempt(
+                    attempt_number,
+                    attempted_sql,
+                    error_message,
+                    stage=_stage_for_error(exc),
+                    duration_ms=duration_ms,
+                )
+            )
 
             if attempt_number >= max_attempts:
                 return CorrectionResult(
@@ -199,6 +238,7 @@ def generate_and_execute_with_correction(
                 dialect=dialect,
             )
         else:
+            duration_ms = (time.monotonic() - attempt_started) * 1000
             truncated = result.row_count > max_rows
             if truncated:
                 result = QueryResult(
@@ -206,7 +246,15 @@ def generate_and_execute_with_correction(
                     rows=result.rows[:max_rows],
                     row_count=max_rows,
                 )
-            attempts.append(CorrectionAttempt(attempt_number, safe_sql, None))
+            attempts.append(
+                CorrectionAttempt(
+                    attempt_number,
+                    safe_sql,
+                    None,
+                    stage="success",
+                    duration_ms=duration_ms,
+                )
+            )
             return CorrectionResult(
                 question=question,
                 final_sql=safe_sql,

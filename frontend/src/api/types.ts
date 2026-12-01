@@ -11,6 +11,39 @@ export interface QueryRequest {
   question: string;
 }
 
+/** One pre-loop pipeline stage's real, measured cost (Step 9 Phase 2).
+ * `name` is a plain literal label for what actually ran — never a
+ * reframed/invented name — matching backend/app/api/routes_query.py's
+ * StageTrace exactly: "schema_introspection" | "table_selection" |
+ * "sample_value_population". A stage the backend didn't run (sample-value
+ * population, when disabled) is simply absent from the array; there is no
+ * disabled/zero placeholder entry for it. */
+export interface StageTrace {
+  name: string;
+  duration_ms: number;
+}
+
+/** One correction-loop attempt, mirroring the backend's AttemptTrace
+ * exactly. `stage` is "success" or whichever real guardrail/execution
+ * stage this attempt failed at: "validation" | "execution" | "timeout". */
+export interface AttemptTrace {
+  attempt_number: number;
+  stage: string;
+  duration_ms: number;
+  error: string | null;
+}
+
+/** The full, real record of one request's pipeline run — every field here
+ * was actually measured by the backend with a monotonic clock. This
+ * project's own design principle is to never display trace or status data
+ * that wasn't actually measured, so nothing in the frontend may invent,
+ * interpolate, or animate a value this type doesn't carry. */
+export interface ExecutionTrace {
+  stages: StageTrace[];
+  attempts: AttemptTrace[];
+  total_duration_ms: number;
+}
+
 export interface QueryResponse {
   question: string;
   sql: string;
@@ -21,6 +54,7 @@ export interface QueryResponse {
   attempts: number;
   truncated: boolean;
   zero_rows: boolean;
+  trace: ExecutionTrace;
 }
 
 export interface ColumnSchema {

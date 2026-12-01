@@ -24,6 +24,11 @@ describe("api client", () => {
       attempts: 1,
       truncated: false,
       zero_rows: false,
+      trace: {
+        stages: [{ name: "schema_introspection", duration_ms: 1.2 }],
+        attempts: [{ attempt_number: 1, stage: "success", duration_ms: 4.3, error: null }],
+        total_duration_ms: 5.5,
+      },
     };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(body)));
 
@@ -43,6 +48,7 @@ describe("api client", () => {
         attempts: 1,
         truncated: false,
         zero_rows: true,
+        trace: { stages: [], attempts: [], total_duration_ms: 0.4 },
       }),
     );
     vi.stubGlobal("fetch", fetchMock);

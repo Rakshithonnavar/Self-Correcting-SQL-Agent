@@ -323,6 +323,57 @@ def test_corrects_a_bad_cased_literal_using_sampled_values(seeded_engine, schema
     assert "high" in llm.calls[1]  # the correction prompt names the real value
 
 
+# --- Step 9 Phase 2: real stage labels and timing on every attempt ----------
+
+
+def test_successful_attempt_is_labeled_success_with_a_real_nonnegative_duration(
+    seeded_engine, schema
+):
+    llm = FakeLLMClient(response="SELECT * FROM assets")
+    outcome = generate_and_execute_with_correction(
+        "show me all assets", schema, llm, seeded_engine, max_attempts=3
+    )
+
+    assert outcome.attempts[0].stage == "success"
+    assert outcome.attempts[0].duration_ms >= 0
+    assert outcome.attempts[0].error is None
+
+
+def test_unsafe_sql_attempt_is_labeled_validation(seeded_engine, schema):
+    llm = FakeLLMClient(response="DROP TABLE assets")
+    outcome = generate_and_execute_with_correction(
+        "anything", schema, llm, seeded_engine, max_attempts=1
+    )
+
+    assert outcome.attempts[0].stage == "validation"
+    assert outcome.attempts[0].duration_ms >= 0
+
+
+def test_bad_table_name_attempt_is_labeled_validation_too(seeded_engine, schema):
+    """A bad/unknown table name is caught by the same safety guardrail as
+    an unsafe statement type (assert_safe_sql), not by the database - so it
+    gets the same "validation" stage label, not "execution"."""
+    llm = FakeLLMClient(response="SELECT * FROM table_that_does_not_exist")
+    outcome = generate_and_execute_with_correction(
+        "anything", schema, llm, seeded_engine, max_attempts=1
+    )
+
+    assert outcome.attempts[0].stage == "validation"
+
+
+def test_database_execution_failure_is_labeled_execution(seeded_engine, schema):
+    """A statement that passes the safety guardrail (a real table, a
+    read-only SELECT) but fails once it actually reaches the database -
+    here, referencing a column that doesn't exist - is a genuine execution
+    failure, distinct from a validation rejection."""
+    llm = FakeLLMClient(response="SELECT no_such_column FROM assets")
+    outcome = generate_and_execute_with_correction(
+        "anything", schema, llm, seeded_engine, max_attempts=1
+    )
+
+    assert outcome.attempts[0].stage == "execution"
+
+
 def test_corrects_a_query_that_times_out(seeded_engine, schema):
     """A genuinely slow query (a real recursive CTE, not mocked) is
     cancelled and treated as correctable, exactly like a bad table name."""
@@ -351,3 +402,8 @@ def test_corrects_a_query_that_times_out(seeded_engine, schema):
     assert outcome.error is None
     assert outcome.attempt_count == 2
     assert "did not complete" in outcome.attempts[0].error
+    assert outcome.attempts[0].stage == "timeout"
+    # A cancelled-for-timeout attempt still took real wall-clock time (it
+    # ran for roughly timeout_seconds before being cut off) - duration_ms
+    # must reflect that, not read as an instant no-op.
+    assert outcome.attempts[0].duration_ms > 0
