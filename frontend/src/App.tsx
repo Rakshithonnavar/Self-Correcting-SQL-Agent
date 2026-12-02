@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import styles from "./App.module.css";
+import { Drawer } from "./components/Drawer/Drawer";
 import { ExecutionTrace } from "./components/ExecutionTrace/ExecutionTrace";
 import { Header } from "./components/Header/Header";
 import { QueryInput } from "./components/QueryInput/QueryInput";
@@ -14,9 +15,18 @@ import {
 } from "./components/StateViews/StateViews";
 import type { SuggestedCategory } from "./components/SuggestedQuestions/SuggestedQuestions";
 import { SuggestedQuestions } from "./components/SuggestedQuestions/SuggestedQuestions";
-import { CheckIcon } from "./components/icons/Icons";
+import { CheckIcon, MenuIcon } from "./components/icons/Icons";
+import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useQuery } from "./hooks/useQuery";
 import { useSchema } from "./hooks/useSchema";
+
+/** Matches App.module.css's own @media (max-width: 860px) breakpoint,
+ * where the sidebar stops fitting next to the main column (doc section
+ * 10's responsive-behavior table). Kept as one named constant instead of
+ * a magic string repeated in both places, even though CSS and JS can't
+ * literally share a value — if this breakpoint ever moves, it moves in
+ * both files together instead of silently drifting apart. */
+const SIDEBAR_DRAWER_BREAKPOINT = "(max-width: 860px)";
 
 const GITHUB_URL = "https://github.com/";
 
@@ -49,12 +59,16 @@ export default function App() {
   const { schema, loading: schemaLoading, error: schemaError, reload: reloadSchema } = useSchema();
   const { status, data, errorMessage, submit, reset } = useQuery();
   const [questionDraft, setQuestionDraft] = useState("");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const questionInputRef = useRef<HTMLTextAreaElement>(null);
+  const isNarrowViewport = useMediaQuery(SIDEBAR_DRAWER_BREAKPOINT);
 
   const connectionStatus = schemaError ? "error" : schemaLoading ? "connecting" : "connected";
 
   function handlePick(question: string) {
     setQuestionDraft(question);
     submit(question);
+    setDrawerOpen(false);
   }
 
   function handleSubmit(question: string) {
@@ -64,12 +78,35 @@ export default function App() {
   function handleNewQuestion() {
     reset();
     setQuestionDraft("");
+    // Send focus back to where the next question is typed, rather than
+    // leaving it on the now-removed "New question" button (which a
+    // keyboard/screen-reader user would otherwise be stranded on).
+    questionInputRef.current?.focus();
   }
 
   const isBusy = status === "loading";
 
+  const sidebarContent = (
+    <>
+      {schemaError ? (
+        <ErrorState message={schemaError} onRetry={reloadSchema} />
+      ) : schemaLoading ? (
+        <section className={styles.schemaSkeletonCard}>
+          <SchemaSkeleton />
+        </section>
+      ) : (
+        <SchemaExplorer tables={schema?.tables ?? []} />
+      )}
+
+      <SuggestedQuestions categories={SUGGESTED_CATEGORIES} onPick={handlePick} disabled={isBusy} />
+    </>
+  );
+
   return (
     <div className={styles.page}>
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <Header
         connectionStatus={connectionStatus}
         dialect={schema?.dialect ?? null}
@@ -77,26 +114,32 @@ export default function App() {
       />
 
       <div className={styles.body}>
-        <aside className={styles.sidebar}>
-          {schemaError ? (
-            <ErrorState message={schemaError} onRetry={reloadSchema} />
-          ) : schemaLoading ? (
-            <section className={styles.schemaSkeletonCard}>
-              <SchemaSkeleton />
-            </section>
-          ) : (
-            <SchemaExplorer tables={schema?.tables ?? []} />
-          )}
+        {isNarrowViewport ? (
+          <>
+            <button
+              type="button"
+              className={styles.sidebarToggle}
+              onClick={() => setDrawerOpen(true)}
+              aria-haspopup="dialog"
+            >
+              <MenuIcon width={15} height={15} />
+              Schema &amp; example questions
+            </button>
+            <Drawer
+              open={drawerOpen}
+              onClose={() => setDrawerOpen(false)}
+              title="Schema & example questions"
+            >
+              {sidebarContent}
+            </Drawer>
+          </>
+        ) : (
+          <aside className={styles.sidebar}>{sidebarContent}</aside>
+        )}
 
-          <SuggestedQuestions
-            categories={SUGGESTED_CATEGORIES}
-            onPick={handlePick}
-            disabled={isBusy}
-          />
-        </aside>
-
-        <main className={styles.main}>
+        <main className={styles.main} id="main-content" tabIndex={-1}>
           <QueryInput
+            ref={questionInputRef}
             value={questionDraft}
             onChange={setQuestionDraft}
             onSubmit={handleSubmit}

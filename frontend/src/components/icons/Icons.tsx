@@ -115,3 +115,11 @@ export function SortIcon(props: SVGProps<SVGSVGElement>) {
     </Base>
   );
 }
+
+export function MenuIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Base {...props}>
+      <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </Base>
+  );
+}

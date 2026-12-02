@@ -103,8 +103,13 @@ export function ResultsTable({ question, columns, rows, rowCount, truncated }: R
               <tr>
                 {columns.map((column) => {
                   const isActive = sortColumn === column;
+                  const ariaSort = !isActive || !sortDirection
+                    ? "none"
+                    : sortDirection === "asc"
+                      ? "ascending"
+                      : "descending";
                   return (
-                    <th key={column} scope="col">
+                    <th key={column} scope="col" aria-sort={ariaSort}>
                       <button
                         type="button"
                         className={styles.sortButton}

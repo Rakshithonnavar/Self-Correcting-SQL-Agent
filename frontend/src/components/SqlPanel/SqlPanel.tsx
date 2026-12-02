@@ -46,12 +46,19 @@ export function SqlPanel({ sql }: SqlPanelProps) {
         <button
           type="button"
           onClick={handleCopy}
-          aria-label="Copy SQL to clipboard"
+          aria-label={copied ? "Copied to clipboard" : "Copy SQL to clipboard"}
           className={`${styles.copyButton} ${copied ? styles.copyButtonCopied : ""}`}
         >
           {copied ? <CheckIcon width={12} height={12} /> : <CopyIcon width={12} height={12} />}
           {copied ? "Copied" : "Copy"}
         </button>
+        {/* Visually hidden, announced to screen readers only — the button's
+            own aria-label already changes with `copied`, but that change
+            alone isn't reliably announced by every screen reader unless
+            it's inside a live region too. */}
+        <span className="sr-only" role="status" aria-live="polite">
+          {copied ? "Copied to clipboard" : ""}
+        </span>
       </div>
       <div className={styles.codeWrap}>
         <div className={styles.lineNumbers} aria-hidden="true">

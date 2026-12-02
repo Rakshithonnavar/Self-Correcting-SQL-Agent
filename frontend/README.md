@@ -78,3 +78,36 @@ execution trace's `cached` flag on a stage reflects this honestly: `true` only w
 *this* request, was actually served from cache rather than a live database read — never guessed from
 a fast duration, since a live read can legitimately be fast too. Pass `GET /schema?refresh=true` to
 force a live re-read after a migration, without waiting out the TTL.
+
+## What's implemented (Phase 3)
+
+- **Mobile/tablet drawer** for the schema explorer and suggested questions. Below 860px (matching
+  `App.module.css`'s existing breakpoint, named once as `SIDEBAR_DRAWER_BREAKPOINT` in `App.tsx` so
+  the two can't silently drift apart), the sidebar is replaced by a single toggle button and a
+  `Drawer` component — not rendered twice and hidden with CSS, which would have duplicated
+  interactive elements and their ids. `useMediaQuery` (new hook, a thin `window.matchMedia`
+  subscription) decides which one mounts. The execution trace panel deliberately stays inline in
+  the main column at every width, rather than also moving into a drawer: unlike the schema
+  explorer (reference material, read occasionally), the trace is the direct result of the question
+  the user just asked — burying it behind a tap would work against the page's own flow, not help it.
+- **Drawer accessibility**: `role="dialog"` + `aria-modal`, Escape and a backdrop click both close
+  it, Tab/Shift+Tab are trapped to the panel's own focusable elements while open, and focus returns
+  to whatever opened it on close — all covered by `src/__tests__/Drawer.test.tsx`.
+- **Accessibility pass** across the existing components:
+  - `ResultsTable`'s sortable column headers now report `aria-sort` (`none`/`ascending`/`descending`),
+    not just a visual arrow icon.
+  - `SchemaExplorer`'s primary-key/foreign-key badges are keyboard-focusable and carry a real
+    `aria-label` (e.g. "Foreign key, references users.id"), not only a mouse-hover `title`.
+  - `SqlPanel`'s copy button's accessible name changes with its state ("Copy SQL to clipboard" →
+    "Copied to clipboard"), backed by a visually-hidden `aria-live="polite"` region, since a
+    `title`/`aria-label` change alone isn't reliably announced by every screen reader.
+  - A standard "skip to main content" link, visible only on keyboard focus, lets a keyboard user
+    jump straight past the header instead of tabbing through it on every page load.
+  - `App.tsx`'s "New question" reset returns focus to the query textarea, rather than leaving it on
+    the button that was just removed from the page.
+- No new runtime dependencies were added for any of this — the drawer, the media-query hook, and
+  every accessibility fix are plain React/CSS, keeping the bundle size (and therefore load
+  performance) essentially unchanged from Phase 2.
+
+**Out of scope, by design**: dark mode (never asked for; would need a second pass over every color
+token in `styles/tokens.css`, not a quick addition).

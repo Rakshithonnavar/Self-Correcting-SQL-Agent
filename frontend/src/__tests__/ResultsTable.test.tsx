@@ -65,6 +65,30 @@ describe("ResultsTable", () => {
     expect(cells).toEqual(["billing-worker", "auth-service", "payments-api"]);
   });
 
+  it("reports sort state via aria-sort on the column header, for screen readers", async () => {
+    render(
+      <ResultsTable question="q" columns={columns} rows={rows} rowCount={3} truncated={false} />,
+    );
+    const user = userEvent.setup();
+    const sortButton = screen.getByRole("button", { name: /sort by name/i });
+    const severityButton = screen.getByRole("button", { name: /sort by severity/i });
+    const nameHeader = sortButton.closest("th");
+    const severityHeader = severityButton.closest("th");
+    if (!nameHeader || !severityHeader) throw new Error("expected <th> ancestors");
+
+    expect(nameHeader).toHaveAttribute("aria-sort", "none");
+
+    await user.click(sortButton); // ascending
+    expect(nameHeader).toHaveAttribute("aria-sort", "ascending");
+    expect(severityHeader).toHaveAttribute("aria-sort", "none");
+
+    await user.click(sortButton); // descending
+    expect(nameHeader).toHaveAttribute("aria-sort", "descending");
+
+    await user.click(sortButton); // back to unsorted
+    expect(nameHeader).toHaveAttribute("aria-sort", "none");
+  });
+
   it("shows an empty-state message and disables export when there are no rows", () => {
     render(<ResultsTable question="q" columns={columns} rows={[]} rowCount={0} truncated={false} />);
     expect(screen.getByText(/no rows returned/i)).toBeInTheDocument();

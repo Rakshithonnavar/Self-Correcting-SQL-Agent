@@ -96,6 +96,8 @@ export function SchemaExplorer({ tables }: SchemaExplorerProps) {
                           <span
                             className={`${styles.keyBadge} ${styles.pkBadge}`}
                             title="Primary key"
+                            aria-label="Primary key"
+                            tabIndex={0}
                           >
                             <KeyIcon width={11} height={11} />
                           </span>
@@ -108,6 +110,12 @@ export function SchemaExplorer({ tables }: SchemaExplorerProps) {
                                 ? `References ${reference.references_table}.${reference.references_column}`
                                 : "Foreign key"
                             }
+                            aria-label={
+                              reference
+                                ? `Foreign key, references ${reference.references_table}.${reference.references_column}`
+                                : "Foreign key"
+                            }
+                            tabIndex={0}
                           >
                             <LinkIcon width={11} height={11} />
                           </span>

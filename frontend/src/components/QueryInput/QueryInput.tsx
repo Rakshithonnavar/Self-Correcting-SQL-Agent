@@ -1,4 +1,12 @@
-import { useEffect, useRef, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { SendIcon } from "../icons/Icons";
 import styles from "./QueryInput.module.css";
 
@@ -22,9 +30,19 @@ interface QueryInputProps {
  * inserts a newline. A controlled component — `value` is owned by the
  * parent (App) so a suggested-question click and a submitted question
  * read from the exact same source of truth.
+ *
+ * Forwards a ref to the underlying textarea (not a wrapper div) so App's
+ * "New question" handler can call .focus() on the real focusable element
+ * — part of this phase's accessibility pass: a keyboard/screen-reader
+ * user who resets the form lands back in the input, not stranded on the
+ * button they just activated.
  */
-export function QueryInput({ value, onChange, onSubmit, loading }: QueryInputProps) {
+export const QueryInput = forwardRef<HTMLTextAreaElement, QueryInputProps>(function QueryInput(
+  { value, onChange, onSubmit, loading },
+  forwardedRef,
+) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  useImperativeHandle(forwardedRef, () => textareaRef.current as HTMLTextAreaElement);
 
   // Resets the textarea's height when `value` is cleared from outside
   // this component (a suggested-question pick that then gets submitted,
@@ -96,4 +114,4 @@ export function QueryInput({ value, onChange, onSubmit, loading }: QueryInputPro
       </div>
     </section>
   );
-}
+});

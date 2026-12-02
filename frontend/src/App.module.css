@@ -32,6 +32,25 @@
   gap: 16px;
 }
 
+.sidebarToggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 11px 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  color: var(--color-text);
+  font-size: var(--font-size-body);
+  font-weight: 500;
+}
+
+.sidebarToggle:hover {
+  border-color: var(--color-primary);
+}
+
 .main {
   flex: 999 1 560px;
   min-width: 0;
@@ -105,12 +124,11 @@
   border-top: 1px solid var(--color-border);
 }
 
-@media (max-width: 860px) {
-  .sidebar {
-    max-width: none;
-    flex-basis: 100%;
-  }
-}
+/* Below 860px, App.tsx itself swaps the sidebar for the mobile toggle
+   button + Drawer (see useMediaQuery(SIDEBAR_DRAWER_BREAKPOINT) in
+   App.tsx, which must match this value) rather than just letting the
+   sidebar's flexbox wrap — so .sidebar itself no longer needs a
+   narrow-viewport rule here. */
 
 @media (max-width: 640px) {
   .body {
