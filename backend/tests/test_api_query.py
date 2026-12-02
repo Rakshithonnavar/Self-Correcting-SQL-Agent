@@ -356,6 +356,69 @@ def test_query_endpoint_trace_is_present_even_when_every_attempt_fails(client):
     assert trace["total_duration_ms"] >= 0
 
 
+# --- Step 9 Phase 2 (performance tuning): schema/sample-value caching ----
+
+
+def test_query_endpoint_second_request_hits_the_schema_and_sample_caches(client):
+    """The real point of the cache: an identical second request against
+    the same engine must report cached=True for the two stages that talk
+    to the database, while table_selection - never cached, already cheap
+    - stays honestly False both times."""
+    test_client, _ = client
+
+    first = test_client.post("/query", json={"question": "show me all assets"}).json()
+    stages_by_name = {s["name"]: s for s in first["trace"]["stages"]}
+    assert stages_by_name["schema_introspection"]["cached"] is False
+    assert stages_by_name["sample_value_population"]["cached"] is False
+    assert stages_by_name["table_selection"]["cached"] is False
+
+    second = test_client.post("/query", json={"question": "show me all assets"}).json()
+    stages_by_name = {s["name"]: s for s in second["trace"]["stages"]}
+    assert stages_by_name["schema_introspection"]["cached"] is True
+    assert stages_by_name["sample_value_population"]["cached"] is True
+    assert stages_by_name["table_selection"]["cached"] is False
+
+
+def test_query_endpoint_cache_is_isolated_per_engine():
+    """Two different engines (as two different tests, or two different
+    deployments, would be) must never share a cached schema - the first
+    engine's structure must not leak into a request against the second."""
+    engine_a = create_engine(
+        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    with engine_a.begin() as conn:
+        conn.execute(text("CREATE TABLE assets (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"))
+        conn.execute(text("INSERT INTO assets (id, name) VALUES (1, 'a')"))
+
+    engine_b = create_engine(
+        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    with engine_b.begin() as conn:
+        conn.execute(text("CREATE TABLE assets (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"))
+        conn.execute(text("INSERT INTO assets (id, name) VALUES (1, 'b')"))
+
+    fake_llm = FakeLLMClient(response="SELECT * FROM assets")
+    test_client = TestClient(app)
+
+    app.dependency_overrides[get_engine] = lambda: engine_a
+    app.dependency_overrides[get_llm_client] = lambda: fake_llm
+    try:
+        response_a = test_client.post("/query", json={"question": "show me all assets"})
+    finally:
+        app.dependency_overrides.clear()
+    assert response_a.json()["trace"]["stages"][0]["cached"] is False
+
+    app.dependency_overrides[get_engine] = lambda: engine_b
+    app.dependency_overrides[get_llm_client] = lambda: fake_llm
+    try:
+        response_b = test_client.post("/query", json={"question": "show me all assets"})
+    finally:
+        app.dependency_overrides.clear()
+    # A fresh engine must be a cache MISS, not a hit on engine_a's entry.
+    assert response_b.json()["trace"]["stages"][0]["cached"] is False
+    assert response_b.json()["rows"] == [{"id": 1, "name": "b"}]
+
+
 def test_query_endpoint_requires_question_field(client):
     # Uses the overridden `client` fixture (not a bare TestClient) so this
     # test checks ONLY request validation, without also exercising the

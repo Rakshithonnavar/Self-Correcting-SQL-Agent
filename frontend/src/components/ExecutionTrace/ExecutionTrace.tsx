@@ -39,6 +39,13 @@ const ATTEMPT_STAGE_LABELS: Record<string, string> = {
  * that isn't already sitting in `trace` when this renders — there is no
  * loading/progressive reveal here because the whole request has already
  * finished by the time this mounts.
+ *
+ * Performance tuning (same phase) added `stage.cached`: a schema or
+ * sample-value stage served from the backend's in-process cache instead
+ * of a live database read. The badge only ever reflects that real flag —
+ * it is never shown by guessing from a fast duration, since a live read
+ * can legitimately be fast too (an uncached stage still shows its real,
+ * possibly-small duration with no badge).
  */
 export function ExecutionTrace({ trace }: ExecutionTraceProps) {
   return (
@@ -54,7 +61,10 @@ export function ExecutionTrace({ trace }: ExecutionTraceProps) {
         {trace.stages.map((stage) => (
           <li key={stage.name} className={styles.row}>
             <span className={styles.dotNeutral} aria-hidden="true" />
-            <span className={styles.label}>{STAGE_LABELS[stage.name] ?? stage.name}</span>
+            <span className={styles.label}>
+              {STAGE_LABELS[stage.name] ?? stage.name}
+              {stage.cached && <span className={styles.cachedBadge}>cache hit</span>}
+            </span>
             <span className={styles.duration}>{formatDuration(stage.duration_ms)}</span>
           </li>
         ))}

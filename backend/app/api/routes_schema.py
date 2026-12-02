@@ -28,6 +28,14 @@ Scope and cost, stated plainly:
     uses sqlalchemy.inspect(), not a hand-built query).
   - Read-only in the same sense /query's guardrails are: nothing this
     route does can modify the connected database.
+
+Step 9 Phase 2 (performance tuning): this route now reads schema structure
+through get_schema_snapshot_cached() instead of always re-introspecting the
+live database - the same cache /query's schema_introspection stage uses
+(app/core/schema_cache.py), so a hit in one route is a hit in the other.
+Pass `?refresh=true` to force a live re-read and overwrite the cached
+entry - useful right after running a migration, without waiting out the
+TTL (app.config.Settings.schema_structure_cache_ttl_seconds).
 """
 
 from __future__ import annotations
@@ -36,8 +44,10 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.engine import Engine
 
-from app.core.schema_introspector import get_schema_snapshot
+from app.core.schema_cache import SchemaStructureCache
+from app.core.schema_introspector import get_schema_snapshot_cached
 from app.db.connection import get_engine
+from app.dependencies import get_schema_structure_cache
 
 router = APIRouter()
 
@@ -68,8 +78,14 @@ class SchemaResponse(BaseModel):
 
 
 @router.get("/schema", response_model=SchemaResponse)
-def get_schema(engine: Engine = Depends(get_engine)) -> SchemaResponse:
-    snapshot = get_schema_snapshot(engine)
+def get_schema(
+    refresh: bool = False,
+    engine: Engine = Depends(get_engine),
+    cache: SchemaStructureCache = Depends(get_schema_structure_cache),
+) -> SchemaResponse:
+    if refresh:
+        cache.invalidate(engine)
+    snapshot, _was_cache_hit = get_schema_snapshot_cached(engine, cache)
     tables = [
         TableSchema(
             name=table.name,

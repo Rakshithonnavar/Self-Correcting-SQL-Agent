@@ -66,3 +66,15 @@ for local development (see `backend/app/config.py`).
 - `QueryResponse.trace` (new field) carries this data to the frontend; `ExecutionTrace.tsx` renders
   it, reframed as real pipeline stages rather than a generic "tool call" timeline, since this
   project's pipeline is a fixed sequence of deterministic steps, not an open-ended tool-using agent.
+
+## Performance tuning (Phase 2 follow-up)
+
+Against a networked database, re-reading the full schema structure and re-sampling every column on
+every single `/query` request was costing several real seconds per request — SQLAlchemy's inspector
+issues several round trips per table, and sampling issues one more per low-cardinality text column.
+Neither depends on the question being asked, so both are now cached in-process with a TTL (default
+5 minutes, `backend/app/core/schema_cache.py`), shared between `/query` and `GET /schema`. The
+execution trace's `cached` flag on a stage reflects this honestly: `true` only when that stage,
+*this* request, was actually served from cache rather than a live database read — never guessed from
+a fast duration, since a live read can legitimately be fast too. Pass `GET /schema?refresh=true` to
+force a live re-read after a migration, without waiting out the TTL.

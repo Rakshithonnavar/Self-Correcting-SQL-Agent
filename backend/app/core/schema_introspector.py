@@ -18,15 +18,37 @@ Public API:
     populate_sample_values(engine, schema, only_tables=None, max_distinct=12)
     SchemaSnapshot.to_prompt_text() -> str   (compact text for an LLM prompt)
     SchemaSnapshot.to_dict() -> dict         (for a future Schema Explorer UI)
+
+Step 9 Phase 2 (performance tuning) adds two cached wrappers alongside the
+two functions above, rather than changing them: get_schema_snapshot_cached()
+and populate_sample_values_cached(). The two original functions keep their
+exact existing behaviour (always read the live database - this module's own
+tests depend on that), so every route that needs a guaranteed-fresh read
+still has one. The cached wrappers are what app/api/routes_query.py and
+app/api/routes_schema.py actually call now - both hitting a networked
+database on every request, where SQLAlchemy's inspector's several round
+trips per table (and populate_sample_values' one round trip per sampled
+column) were turning into several real seconds of dead time per request,
+even for back-to-back identical requests. See app/core/schema_cache.py for
+the TTL cache those wrappers read and write.
+
+    get_schema_snapshot_cached(engine, cache) -> (SchemaSnapshot, was_cache_hit)
+    populate_sample_values_cached(engine, schema, cache, only_tables=None,
+                                   max_distinct=12) -> fully_cached
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from sqlalchemy import inspect, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
+
+if TYPE_CHECKING:
+    from app.core.schema_cache import SampleValueCache, SchemaStructureCache
 
 
 @dataclass
@@ -179,6 +201,34 @@ def get_schema_snapshot(engine: Engine) -> SchemaSnapshot:
     return snapshot
 
 
+def get_schema_snapshot_cached(
+    engine: Engine, cache: SchemaStructureCache
+) -> tuple[SchemaSnapshot, bool]:
+    """Like get_schema_snapshot(), but served from `cache` when a fresh-
+    enough entry already exists for this exact engine, instead of
+    re-running SQLAlchemy's inspector (several round trips per table,
+    paid on every request against a networked database otherwise).
+
+    Returns (snapshot, was_cache_hit) so a caller building an honest
+    execution trace can report whether this stage actually touched the
+    database this time, rather than fabricating either answer.
+
+    Deliberately not merged into get_schema_snapshot() itself: that
+    function's contract - confirmed by this module's own tests above - is
+    to always read the live schema, and some callers (this module's test
+    suite, and anything else that needs a guaranteed-fresh read) still
+    need exactly that. This wrapper is additive, used only where the
+    caller has explicitly accepted a brief staleness window - see
+    app.config.Settings.schema_structure_cache_ttl_seconds.
+    """
+    cached = cache.get(engine)
+    if cached is not None:
+        return cached, True
+    snapshot = get_schema_snapshot(engine)
+    cache.set(engine, snapshot)
+    return snapshot, False
+
+
 # --- Step 6: sample-value hints ---------------------------------------------
 
 # Prefixes of SQLAlchemy's str(column.type) output worth sampling as
@@ -199,6 +249,38 @@ _TEXTUAL_TYPE_PREFIXES = (
 
 def _is_textual_type(type_str: str) -> bool:
     return type_str.upper().startswith(_TEXTUAL_TYPE_PREFIXES)
+
+
+def _fetch_sample_values(
+    conn: Connection,
+    quote: Callable[[str], str],
+    table_name: str,
+    column: ColumnInfo,
+    max_distinct: int,
+) -> list[str] | None:
+    """Runs the one real query for a single candidate column (see
+    populate_sample_values' docstring for the security and performance
+    notes - identifier quoting, the bound LIMIT, and the up-to-max_distinct
+    cost - which all apply here unchanged) and returns its sample values,
+    or None if the column turned out to hold more distinct values than
+    max_distinct (free text) or 0 rows. A failure probing this one column
+    is swallowed here exactly as it always was: this is a prompt-quality
+    hint, not a correctness guarantee, so one column's failure must never
+    fail the whole request over it.
+    """
+    try:
+        rows = conn.execute(
+            text(
+                f"SELECT DISTINCT {quote(column.name)} FROM {quote(table_name)} "
+                f"WHERE {quote(column.name)} IS NOT NULL LIMIT :limit"
+            ),
+            {"limit": max_distinct + 1},
+        ).fetchall()
+    except SQLAlchemyError:
+        return None
+    if 0 < len(rows) <= max_distinct:
+        return sorted(str(row[0]) for row in rows)
+    return None
 
 
 def populate_sample_values(
@@ -259,16 +341,61 @@ def populate_sample_values(
             for column in table.columns:
                 if column.primary_key or not _is_textual_type(column.type):
                     continue
-                try:
-                    rows = conn.execute(
-                        text(
-                            f"SELECT DISTINCT {quote(column.name)} FROM {quote(table_name)} "
-                            f"WHERE {quote(column.name)} IS NOT NULL LIMIT :limit"
-                        ),
-                        {"limit": max_distinct + 1},
-                    ).fetchall()
-                except SQLAlchemyError:
-                    continue  # best-effort hint; never fails the request over it
+                column.sample_values = _fetch_sample_values(
+                    conn, quote, table_name, column, max_distinct
+                )
 
-                if 0 < len(rows) <= max_distinct:
-                    column.sample_values = sorted(str(row[0]) for row in rows)
+
+def populate_sample_values_cached(
+    engine: Engine,
+    schema: SchemaSnapshot,
+    cache: SampleValueCache,
+    only_tables: list[str] | None = None,
+    max_distinct: int = 12,
+) -> bool:
+    """Like populate_sample_values(), but serves each column's sample
+    values from `cache` when a fresh-enough entry already exists for that
+    exact (engine, table, column), instead of re-running its 'SELECT
+    DISTINCT' query. A column is cached independently of which request's
+    `only_tables` it was sampled under, so a later question touching the
+    same table reuses it even if the exact question differs.
+
+    Returns True only when EVERY candidate column this call touched was
+    served from cache - i.e. no query reached the database this time - so
+    a caller building an honest execution trace never labels this stage
+    "cached" when it did real work. A connection is only opened at all if
+    at least one column actually needs a live query.
+
+    Deliberately not merged into populate_sample_values() itself, for the
+    same reason as get_schema_snapshot_cached() above: that function's
+    contract - confirmed by this module's own tests - is to always read
+    live data, and this wrapper is additive, used only where the caller
+    has explicitly accepted a brief staleness window - see
+    app.config.Settings.schema_sample_value_cache_ttl_seconds.
+    """
+    quote = engine.dialect.identifier_preparer.quote
+    table_names = only_tables if only_tables is not None else schema.table_names()
+    fully_cached = True
+    conn: Connection | None = None
+    try:
+        for table_name in table_names:
+            table = schema.tables.get(table_name)
+            if table is None:
+                continue
+            for column in table.columns:
+                if column.primary_key or not _is_textual_type(column.type):
+                    continue
+                hit, cached_values = cache.get(engine, table_name, column.name)
+                if hit:
+                    column.sample_values = cached_values
+                    continue
+                fully_cached = False
+                if conn is None:
+                    conn = engine.connect()
+                values = _fetch_sample_values(conn, quote, table_name, column, max_distinct)
+                column.sample_values = values
+                cache.set(engine, table_name, column.name, values)
+    finally:
+        if conn is not None:
+            conn.close()
+    return fully_cached

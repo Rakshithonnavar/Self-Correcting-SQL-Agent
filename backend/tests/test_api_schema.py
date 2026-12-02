@@ -96,6 +96,34 @@ def test_schema_endpoint_orders_tables_alphabetically(client):
     assert names == sorted(names)
 
 
+# --- Step 9 Phase 2 (performance tuning): schema-structure caching --------
+
+
+def test_schema_endpoint_second_call_is_served_from_cache(client, seeded_engine):
+    """Not directly observable from the response body (this endpoint,
+    unlike /query, has no trace field) - but a cache hit must still
+    return the exact same structure, proving the cached path didn't
+    silently drop or corrupt anything."""
+    first = client.get("/schema").json()
+    second = client.get("/schema").json()
+    assert first == second
+
+
+def test_schema_endpoint_refresh_param_sees_a_table_added_after_the_first_call(
+    client, seeded_engine
+):
+    first = client.get("/schema").json()
+    assert "audit_log" not in {t["name"] for t in first["tables"]}
+
+    with seeded_engine.begin() as conn:
+        conn.execute(text("CREATE TABLE audit_log (id INTEGER PRIMARY KEY)"))
+
+    # Without refresh, the cached (now stale) structure would still be
+    # served - this proves refresh=true actually bypasses it.
+    refreshed = client.get("/schema", params={"refresh": "true"}).json()
+    assert "audit_log" in {t["name"] for t in refreshed["tables"]}
+
+
 def test_schema_endpoint_on_an_empty_database():
     empty_engine = create_engine(
         "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool

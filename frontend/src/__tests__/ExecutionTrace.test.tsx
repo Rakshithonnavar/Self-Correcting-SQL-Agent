@@ -7,9 +7,9 @@ describe("ExecutionTrace", () => {
   it("renders every pre-loop stage with its real measured duration", () => {
     const trace: ExecutionTraceData = {
       stages: [
-        { name: "schema_introspection", duration_ms: 3.2 },
-        { name: "table_selection", duration_ms: 0.8 },
-        { name: "sample_value_population", duration_ms: 12.5 },
+        { name: "schema_introspection", duration_ms: 3.2, cached: false },
+        { name: "table_selection", duration_ms: 0.8, cached: false },
+        { name: "sample_value_population", duration_ms: 12.5, cached: false },
       ],
       attempts: [{ attempt_number: 1, stage: "success", duration_ms: 410, error: null }],
       total_duration_ms: 426.5,
@@ -74,12 +74,27 @@ describe("ExecutionTrace", () => {
 
   it("renders an unrecognized stage name as-is rather than hiding it", () => {
     const trace: ExecutionTraceData = {
-      stages: [{ name: "some_future_stage", duration_ms: 1 }],
+      stages: [{ name: "some_future_stage", duration_ms: 1, cached: false }],
       attempts: [],
       total_duration_ms: 1,
     };
     render(<ExecutionTrace trace={trace} />);
 
     expect(screen.getByText("some_future_stage")).toBeInTheDocument();
+  });
+
+  it("shows a cache-hit badge only on a stage the backend actually served from cache", () => {
+    const trace: ExecutionTraceData = {
+      stages: [
+        { name: "schema_introspection", duration_ms: 0.4, cached: true },
+        { name: "table_selection", duration_ms: 0.1, cached: false },
+      ],
+      attempts: [],
+      total_duration_ms: 0.5,
+    };
+    render(<ExecutionTrace trace={trace} />);
+
+    expect(screen.getByText("Schema introspection")).toHaveTextContent("cache hit");
+    expect(screen.getByText("Table selection")).not.toHaveTextContent("cache hit");
   });
 });

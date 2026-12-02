@@ -17,10 +17,19 @@ export interface QueryRequest {
  * StageTrace exactly: "schema_introspection" | "table_selection" |
  * "sample_value_population". A stage the backend didn't run (sample-value
  * population, when disabled) is simply absent from the array; there is no
- * disabled/zero placeholder entry for it. */
+ * disabled/zero placeholder entry for it.
+ *
+ * `cached` (performance tuning, same phase) is true only when THIS stage,
+ * THIS request, was served from the backend's in-process schema cache
+ * instead of reading the database — never guessed or defaulted true on
+ * the frontend; `table_selection` is never cached, so it is always false
+ * there. The duration shown is still the real measured time either way
+ * (a cache hit is fast but not literally zero), so a cached stage still
+ * has an honest, non-fabricated number next to it. */
 export interface StageTrace {
   name: string;
   duration_ms: number;
+  cached: boolean;
 }
 
 /** One correction-loop attempt, mirroring the backend's AttemptTrace

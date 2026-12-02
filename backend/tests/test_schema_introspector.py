@@ -12,7 +12,13 @@ failing against a *different* schema — see test_introspection_is_schema_agnost
 import pytest
 from sqlalchemy import create_engine, text
 
-from app.core.schema_introspector import get_schema_snapshot, populate_sample_values
+from app.core.schema_cache import SampleValueCache, SchemaStructureCache
+from app.core.schema_introspector import (
+    get_schema_snapshot,
+    get_schema_snapshot_cached,
+    populate_sample_values,
+    populate_sample_values_cached,
+)
 
 
 def make_engine_with_schema(ddl_statements: list[str]):
@@ -254,3 +260,108 @@ def test_prompt_text_omits_value_hint_when_never_sampled(two_table_engine):
     snapshot = get_schema_snapshot(two_table_engine)
     text_out = snapshot.to_prompt_text()
     assert "[values:" not in text_out
+
+
+# --- Step 9 Phase 2: cached wrappers -----------------------------------------
+
+
+def test_get_schema_snapshot_cached_is_a_miss_the_first_time(two_table_engine):
+    cache = SchemaStructureCache(ttl_seconds=60)
+    snapshot, was_cache_hit = get_schema_snapshot_cached(two_table_engine, cache)
+    assert was_cache_hit is False
+    assert set(snapshot.table_names()) == {"assets", "vulnerabilities"}
+
+
+def test_get_schema_snapshot_cached_is_a_hit_on_the_second_call(two_table_engine):
+    cache = SchemaStructureCache(ttl_seconds=60)
+    first, _ = get_schema_snapshot_cached(two_table_engine, cache)
+    second, was_cache_hit = get_schema_snapshot_cached(two_table_engine, cache)
+    assert was_cache_hit is True
+    assert second is first  # the exact cached object, not a fresh re-introspection
+
+
+def test_get_schema_snapshot_cached_reflects_a_schema_change_once_invalidated(two_table_engine):
+    """A cached snapshot must never be permanently stuck stale - after an
+    explicit invalidation (what GET /schema?refresh=true does), the next
+    call re-reads the live, now-changed structure."""
+    cache = SchemaStructureCache(ttl_seconds=60)
+    get_schema_snapshot_cached(two_table_engine, cache)
+
+    with two_table_engine.begin() as conn:
+        conn.execute(text("CREATE TABLE audit_log (id INTEGER PRIMARY KEY)"))
+    cache.invalidate(two_table_engine)
+
+    snapshot, was_cache_hit = get_schema_snapshot_cached(two_table_engine, cache)
+    assert was_cache_hit is False
+    assert "audit_log" in snapshot.table_names()
+
+
+def test_populate_sample_values_cached_is_not_fully_cached_on_the_first_call(engine_with_data):
+    cache = SampleValueCache(ttl_seconds=60)
+    schema = get_schema_snapshot(engine_with_data)
+    fully_cached = populate_sample_values_cached(engine_with_data, schema, cache, max_distinct=12)
+    assert fully_cached is False
+    crit_col = next(c for c in schema.tables["assets"].columns if c.name == "criticality")
+    assert crit_col.sample_values == ["critical", "high", "low", "medium"]
+
+
+def test_populate_sample_values_cached_is_fully_cached_on_the_second_call(engine_with_data):
+    cache = SampleValueCache(ttl_seconds=60)
+    schema = get_schema_snapshot(engine_with_data)
+    populate_sample_values_cached(engine_with_data, schema, cache, max_distinct=12)
+
+    # A fresh schema snapshot, as a new request would build - proves the
+    # hit is read from the cache, not from mutated state on the same object.
+    schema_again = get_schema_snapshot(engine_with_data)
+    fully_cached = populate_sample_values_cached(
+        engine_with_data, schema_again, cache, max_distinct=12
+    )
+    assert fully_cached is True
+    crit_col = next(c for c in schema_again.tables["assets"].columns if c.name == "criticality")
+    assert crit_col.sample_values == ["critical", "high", "low", "medium"]
+
+
+def test_populate_sample_values_cached_caches_a_free_text_columns_none_too(engine_with_data):
+    """A column that samples to None (too many distinct values) must be
+    remembered as "checked, no stable set" - not re-queried forever
+    because None looks like "never cached"."""
+    cache = SampleValueCache(ttl_seconds=60)
+    schema = get_schema_snapshot(engine_with_data)
+    populate_sample_values_cached(engine_with_data, schema, cache, max_distinct=12)
+
+    hit, values = cache.get(engine_with_data, "vulnerabilities", "title")
+    assert hit is True
+    assert values is None
+
+
+def test_populate_sample_values_cached_respects_only_tables(engine_with_data):
+    cache = SampleValueCache(ttl_seconds=60)
+    schema = get_schema_snapshot(engine_with_data)
+    populate_sample_values_cached(
+        engine_with_data, schema, cache, only_tables=["assets"], max_distinct=12
+    )
+    crit_col = next(c for c in schema.tables["assets"].columns if c.name == "criticality")
+    sev_col = next(c for c in schema.tables["vulnerabilities"].columns if c.name == "severity")
+    assert crit_col.sample_values is not None
+    assert sev_col.sample_values is None
+
+
+def test_populate_sample_values_cached_mixed_hit_and_miss_is_not_fully_cached(engine_with_data):
+    """Only ONE of two tables' columns is pre-cached; the other table still
+    needs a live query, so this call must honestly report fully_cached=False
+    even though part of the work was served from cache."""
+    cache = SampleValueCache(ttl_seconds=60)
+    schema = get_schema_snapshot(engine_with_data)
+    populate_sample_values_cached(
+        engine_with_data, schema, cache, only_tables=["assets"], max_distinct=12
+    )
+
+    schema_again = get_schema_snapshot(engine_with_data)
+    fully_cached = populate_sample_values_cached(
+        engine_with_data,
+        schema_again,
+        cache,
+        only_tables=["assets", "vulnerabilities"],
+        max_distinct=12,
+    )
+    assert fully_cached is False

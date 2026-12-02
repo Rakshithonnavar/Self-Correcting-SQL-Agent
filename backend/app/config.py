@@ -59,6 +59,19 @@ class Settings(BaseSettings):
     schema_sample_values_enabled: bool = True
     schema_sample_values_max_distinct: int = 12
 
+    # Step 9 Phase 2 (performance tuning): against a networked database,
+    # re-reading the full schema structure and re-sampling every column on
+    # every single /query request was costing several real seconds per
+    # request (SQLAlchemy's inspector issues several round trips per
+    # table; populate_sample_values issues one more per sampled column).
+    # Neither the structure nor a column's sample values depend on the
+    # question being asked, so both are cached in-process for this many
+    # seconds - see app/core/schema_cache.py. A migration or changed data
+    # becomes visible again automatically once its TTL elapses, or sooner
+    # via GET /schema?refresh=true.
+    schema_structure_cache_ttl_seconds: float = 300.0
+    schema_sample_value_cache_ttl_seconds: float = 300.0
+
     def cors_origin_list(self) -> list[str]:
         """CORS_ORIGINS is a single comma-separated string in .env; split it here."""
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

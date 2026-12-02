@@ -11,9 +11,29 @@ from functools import lru_cache
 
 from app.config import get_settings
 from app.core.llm_client import GeminiClient, LLMClient
+from app.core.schema_cache import SampleValueCache, SchemaStructureCache
 
 
 @lru_cache
 def get_llm_client() -> LLMClient:
     settings = get_settings()
     return GeminiClient(api_key=settings.gemini_api_key, model_name=settings.gemini_model)
+
+
+@lru_cache
+def get_schema_structure_cache() -> SchemaStructureCache:
+    """Process-wide singleton, same pattern as get_llm_client() above - one
+    cache instance shared by every request (and by both /query and
+    /schema, which both read schema structure), so a hit in one route is
+    visible to the other. Tests override this via app.dependency_overrides
+    when they need a controlled TTL/clock; left alone, it reads its TTL
+    from the real Settings."""
+    settings = get_settings()
+    return SchemaStructureCache(ttl_seconds=settings.schema_structure_cache_ttl_seconds)
+
+
+@lru_cache
+def get_sample_value_cache() -> SampleValueCache:
+    """Process-wide singleton; see get_schema_structure_cache() above."""
+    settings = get_settings()
+    return SampleValueCache(ttl_seconds=settings.schema_sample_value_cache_ttl_seconds)

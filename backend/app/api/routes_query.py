@@ -68,6 +68,22 @@ case where it actually ran; a stage the request didn't perform is simply
 absent from the list; this project's own design principle (never show
 fabricated status or trace data) rules out a disabled/zero placeholder
 entry instead.
+
+Step 9 Phase 2 (performance tuning, same phase) adds caching to the two
+most expensive pre-loop stages: schema_introspection and
+sample_value_population now go through
+app.core.schema_introspector.get_schema_snapshot_cached() and
+populate_sample_values_cached() (see app/core/schema_cache.py), instead of
+always re-reading the live database. Against a hosted database, that was
+costing several real seconds on every single request - identical
+back-to-back requests included - for work that only changes when someone
+runs a migration. Each stage's `cached` flag tells the caller honestly
+whether THIS request's copy of that stage came from cache or from a live
+read; it is never guessed, only ever set from the real
+get_schema_snapshot_cached()/populate_sample_values_cached() return value.
+table_selection has no cache at all (it's in-memory string matching
+against the already-loaded schema, already cheap enough that caching it
+would add more overhead than it saves), so its `cached` is always False.
 """
 
 from __future__ import annotations
@@ -83,10 +99,11 @@ from app.config import Settings, get_settings
 from app.core.correction_loop import CorrectionAttempt, generate_and_execute_with_correction
 from app.core.errors import EmptySchemaError
 from app.core.llm_client import LLMClient
-from app.core.schema_introspector import get_schema_snapshot, populate_sample_values
+from app.core.schema_cache import SampleValueCache, SchemaStructureCache
+from app.core.schema_introspector import get_schema_snapshot_cached, populate_sample_values_cached
 from app.core.schema_selector import select_relevant_tables
 from app.db.connection import get_engine
-from app.dependencies import get_llm_client
+from app.dependencies import get_llm_client, get_sample_value_cache, get_schema_structure_cache
 
 router = APIRouter()
 
@@ -98,10 +115,14 @@ class QueryRequest(BaseModel):
 class StageTrace(BaseModel):
     """One pre-loop pipeline stage's real, measured cost. `name` is one of
     "schema_introspection", "table_selection", or "sample_value_population" -
-    plain, literal labels for what actually ran, not a reframing of it."""
+    plain, literal labels for what actually ran, not a reframing of it.
+    `cached` is True only when this exact stage, this exact request, was
+    served from app.core.schema_cache instead of reading the database -
+    table_selection is never cached, so it is always False there."""
 
     name: str
     duration_ms: float
+    cached: bool = False
 
 
 class AttemptTrace(BaseModel):
@@ -150,10 +171,16 @@ class _Timer:
     """Tiny helper so each pre-loop stage is timed the same way: a `with`
     block that appends one real StageTrace on exit. Kept local to this
     module - it has nothing to do with the correction loop's own per-
-    attempt timing, which correction_loop.py does itself."""
+    attempt timing, which correction_loop.py does itself.
+
+    `cached` starts False and is only ever flipped to True by the code
+    inside the `with` block itself, from the real cache wrapper's return
+    value (`with _Timer(...) as stage: schema, stage.cached = ...`) - this
+    object never decides on its own whether a stage was cached."""
 
     name: str
     stages: list[StageTrace]
+    cached: bool = False
     _started: float = 0.0
 
     def __enter__(self) -> _Timer:
@@ -162,7 +189,11 @@ class _Timer:
 
     def __exit__(self, *_exc_info: object) -> None:
         self.stages.append(
-            StageTrace(name=self.name, duration_ms=(time.monotonic() - self._started) * 1000)
+            StageTrace(
+                name=self.name,
+                duration_ms=(time.monotonic() - self._started) * 1000,
+                cached=self.cached,
+            )
         )
 
 
@@ -181,12 +212,14 @@ def run_query(
     engine: Engine = Depends(get_engine),
     llm: LLMClient = Depends(get_llm_client),
     settings: Settings = Depends(get_settings),
+    schema_cache: SchemaStructureCache = Depends(get_schema_structure_cache),
+    sample_cache: SampleValueCache = Depends(get_sample_value_cache),
 ) -> QueryResponse:
     request_started = time.monotonic()
     stages: list[StageTrace] = []
 
-    with _Timer("schema_introspection", stages):
-        schema = get_schema_snapshot(engine)
+    with _Timer("schema_introspection", stages) as stage:
+        schema, stage.cached = get_schema_snapshot_cached(engine, schema_cache)
     if not schema.table_names():
         raise EmptySchemaError(
             "The connected database has no tables. Seed or migrate it before querying."
@@ -198,10 +231,11 @@ def run_query(
         )
 
     if settings.schema_sample_values_enabled:
-        with _Timer("sample_value_population", stages):
-            populate_sample_values(
+        with _Timer("sample_value_population", stages) as stage:
+            stage.cached = populate_sample_values_cached(
                 engine,
                 schema,
+                sample_cache,
                 only_tables=only_tables,
                 max_distinct=settings.schema_sample_values_max_distinct,
             )

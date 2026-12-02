@@ -25,7 +25,7 @@ describe("api client", () => {
       truncated: false,
       zero_rows: false,
       trace: {
-        stages: [{ name: "schema_introspection", duration_ms: 1.2 }],
+        stages: [{ name: "schema_introspection", duration_ms: 1.2, cached: false }],
         attempts: [{ attempt_number: 1, stage: "success", duration_ms: 4.3, error: null }],
         total_duration_ms: 5.5,
       },
