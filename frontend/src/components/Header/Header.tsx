@@ -53,7 +53,7 @@ export function Header({ connectionStatus, dialect, githubUrl }: HeaderProps) {
       </div>
 
       <div className={styles.badges}>
-        <span className={`${styles.pill} ${styles.envLabel}`}>DEMO DATABASE</span>
+        <span className={`${styles.pill} ${styles.envLabel}`}>NEON DB</span>
         <span className={`${styles.pill} ${styles.readOnlyLabel}`}>READ-ONLY</span>
         <span className={`${styles.pill} ${pillClass}`} role="status">
           <span className={`${styles.dot} ${dotClass}`} aria-hidden="true" />
