@@ -1,3 +1,4 @@
+# SQLPilot
 # Self-Correcting SQL Agent
 
 A natural-language-to-SQL application that generates SQL with Gemini, executes it safely, retries after SQL errors, and exposes audit/evaluation information.
