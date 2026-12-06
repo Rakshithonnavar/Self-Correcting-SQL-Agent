@@ -276,3 +276,33 @@ def test_known_values_defaults_to_no_validation():
     assert_safe_sql(
         "SELECT * FROM vulnerabilities WHERE severity = 'Critical'", ALLOWED, max_rows=100
     )  # must not raise
+
+
+# --- Guardrail hardening: hidden writes, SELECT INTO, locking reads ----------
+
+
+@pytest.mark.parametrize("dialect", ["sqlite", "postgres"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH d AS (DELETE FROM assets RETURNING *) SELECT * FROM d",
+        "WITH u AS (UPDATE assets SET name = 'x' RETURNING *) SELECT * FROM u",
+        "WITH i AS (INSERT INTO assets (id) VALUES (1) RETURNING *) SELECT * FROM i",
+    ],
+)
+def test_blocks_data_modifying_cte(sql, dialect):
+    with pytest.raises(UnsafeSQLError, match="Data-modifying statement"):
+        assert_safe_sql(sql, ALLOWED, max_rows=100, dialect=dialect)
+
+
+@pytest.mark.parametrize("dialect", ["sqlite", "postgres"])
+def test_blocks_select_into(dialect):
+    # "users" is in ALLOWED, so only the SELECT INTO check can reject this.
+    with pytest.raises(UnsafeSQLError, match="SELECT INTO"):
+        assert_safe_sql("SELECT * INTO users FROM assets", ALLOWED, max_rows=100, dialect=dialect)
+
+
+@pytest.mark.parametrize("dialect", ["sqlite", "postgres"])
+def test_blocks_locking_read(dialect):
+    with pytest.raises(UnsafeSQLError, match="locking reads"):
+        assert_safe_sql("SELECT * FROM assets FOR UPDATE", ALLOWED, max_rows=100, dialect=dialect)
