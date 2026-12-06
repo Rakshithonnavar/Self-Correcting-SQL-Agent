@@ -231,6 +231,19 @@ def assert_safe_sql(
             f"{type(statement).__name__} statement."
         )
 
+    # A write can hide inside a SELECT's WITH clause, e.g.
+    # WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d. The top-level
+    # check above can't see that, so walk the whole tree.
+    for node in statement.walk():
+        if isinstance(node, (exp.DML, exp.DDL, exp.TruncateTable)):
+            raise UnsafeSQLError(
+                f"Data-modifying statement not allowed: {type(node).__name__}."
+            )
+    if statement.args.get("into") or statement.args.get("locks"):
+        raise UnsafeSQLError(
+            "SELECT INTO and locking reads (FOR UPDATE / FOR SHARE) are not allowed."
+        )
+
     allowed = {name.lower() for name in allowed_tables}
     unknown = _referenced_tables(statement) - allowed
     if unknown:
