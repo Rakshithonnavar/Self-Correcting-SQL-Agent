@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, getSchema, postQuery } from "../api/client";
+import { ApiError, getDatabaseHealth, getSchema, postQuery } from "../api/client";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -116,5 +116,41 @@ describe("api client", () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toContain("/schema");
     expect(init.method).toBe("GET");
+  });
+
+  it("getDatabaseHealth issues a GET request to /health/db", async () => {
+    const body = {
+      connected: true,
+      database: "neondb",
+      dialect: "postgresql",
+      latency_ms: 12.3,
+      error: null,
+    };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(body));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await getDatabaseHealth();
+
+    expect(result).toEqual(body);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/health/db");
+    expect(init.method).toBe("GET");
+  });
+
+  it("getDatabaseHealth still resolves (not throws) on a 200 body reporting connected: false", async () => {
+    // This endpoint's own contract (routes_health.py) is to always answer
+    // 200 and let the body's `connected` field carry the real result —
+    // the client must not treat that as an HTTP error.
+    const body = {
+      connected: false,
+      database: "neondb",
+      dialect: "postgresql",
+      latency_ms: 980.1,
+      error: "Could not connect to the database.",
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(body)));
+
+    const result = await getDatabaseHealth();
+    expect(result).toEqual(body);
   });
 });

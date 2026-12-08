@@ -91,6 +91,22 @@ export interface SchemaResponse {
   tables: TableSchema[];
 }
 
+/** Mirrors backend/app/api/routes_health.py's DatabaseHealthResponse
+ * exactly. `connected` and `latency_ms` come from a real "SELECT 1" round
+ * trip the backend makes on this request — never inferred from a previous
+ * request, a cache, or a fast response time (see that route's module
+ * docstring for the full honesty rationale this project holds every
+ * status field to). `database` is the real database name read off the
+ * backend's own connection — never a raw connection string, so it can
+ * never carry a credential. */
+export interface DatabaseHealth {
+  connected: boolean;
+  database: string | null;
+  dialect: string;
+  latency_ms: number;
+  error: string | null;
+}
+
 /**
  * Every non-2xx response from the backend has this exact shape
  * (backend/app/api/errors.py): {"detail": {"code", "message", ...}}.

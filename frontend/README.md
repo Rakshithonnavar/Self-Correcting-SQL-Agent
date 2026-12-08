@@ -111,3 +111,36 @@ force a live re-read after a migration, without waiting out the TTL.
 
 **Out of scope, by design**: dark mode (never asked for; would need a second pass over every color
 token in `styles/tokens.css`, not a quick addition).
+
+## What's implemented (Step 10): live database health check
+
+The header's connection pill used to reflect only the one-time outcome of the initial `GET
+/schema` fetch on page load — accurate at that moment, but frozen afterward even if the database
+dropped later. `GET /health/db` (new backend route, `backend/app/api/routes_health.py`) runs a
+real `SELECT 1` against the live database on every call and reports whether it succeeded, plus the
+real round-trip latency — both measured with `time.monotonic()`, matching this project's existing
+rule against showing fabricated status. The database name in the response comes from the engine's
+own URL object (`engine.url.database`), never the raw connection string, so a credential can never
+reach this endpoint; verified directly against both SQLite and Postgres connection URLs, not
+assumed.
+
+`useDatabaseHealth` (new hook, `src/hooks/useDatabaseHealth.ts`) polls this endpoint every 15
+seconds with a self-scheduling `setTimeout` chain (never two requests in flight at once) and feeds
+the result into `App.tsx`: the initial "connecting"/"connected" read still comes from the one-shot
+schema fetch, but once that succeeds, the live poll takes over, so the pill now reflects the
+database's *current* reachability, not just its state at page load. When connected, the pill also
+shows the real measured latency (e.g. "Connected · PostgreSQL · 42 ms") — omitted entirely, not
+shown as 0 or "—", whenever a value hasn't actually been measured yet.
+
+This new endpoint is deliberately **not** wired up as Render's own platform-level health check
+(that stays on the existing dependency-free `GET /health`) — see `routes_health.py`'s docstring for
+why a single slow database round trip shouldn't cause a hosting platform to restart an otherwise
+healthy process.
+
+**Known pre-existing issue, found while testing this feature, not fixed here**: `Header.tsx`'s
+dialect label only maps the exact string `"postgres"` to the display text "PostgreSQL". The real
+backend reports `engine.dialect.name`, which for a Postgres/Neon connection is `"postgresql"` (not
+`"postgres"` — that's sqlglot's dialect name, used elsewhere in this codebase for SQL parsing, not
+SQLAlchemy's). In production this means the header has likely always shown the raw string
+"postgresql" rather than "PostgreSQL". Left as a separate, explicit follow-up rather than folded
+silently into this change.

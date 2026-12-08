@@ -7,6 +7,11 @@ interface HeaderProps {
   connectionStatus: ConnectionStatus;
   dialect: string | null;
   githubUrl?: string;
+  /** Real round-trip latency from the live GET /health/db poll
+   * (hooks/useDatabaseHealth.ts) — shown only when connected and only
+   * when an actual check has returned one; omitted entirely otherwise,
+   * never a placeholder number. */
+  latencyMs?: number | null;
 }
 
 const STATUS_COPY: Record<ConnectionStatus, string> = {
@@ -16,12 +21,15 @@ const STATUS_COPY: Record<ConnectionStatus, string> = {
 };
 
 /**
- * The connection pill reflects the real GET /schema request's outcome
- * (see hooks/useSchema.ts) — never a hardcoded "Connected" string. If the
- * schema fetch is still in flight or failed, that is exactly what this
- * shows, per the project's own rule against faking live status.
+ * The connection pill reflects real, measured outcomes — never a
+ * hardcoded "Connected" string. Initial load state comes from GET
+ * /schema (hooks/useSchema.ts); once that succeeds, App.tsx hands off to
+ * the live GET /health/db poll (hooks/useDatabaseHealth.ts) so the pill
+ * keeps reflecting reality if the database drops afterward, rather than
+ * staying frozen on whatever the first load happened to see. The
+ * latency, when shown, is this same poll's real round-trip time.
  */
-export function Header({ connectionStatus, dialect, githubUrl }: HeaderProps) {
+export function Header({ connectionStatus, dialect, githubUrl, latencyMs }: HeaderProps) {
   const pillClass =
     connectionStatus === "connected"
       ? styles.pillConnected
@@ -37,7 +45,8 @@ export function Header({ connectionStatus, dialect, githubUrl }: HeaderProps) {
 
   const label =
     connectionStatus === "connected" && dialect
-      ? `Connected · ${dialect === "postgres" ? "PostgreSQL" : dialect}`
+      ? `Connected · ${dialect === "postgres" ? "PostgreSQL" : dialect}` +
+        (typeof latencyMs === "number" ? ` · ${Math.round(latencyMs)} ms` : "")
       : STATUS_COPY[connectionStatus];
 
   return (
@@ -53,7 +62,7 @@ export function Header({ connectionStatus, dialect, githubUrl }: HeaderProps) {
       </div>
 
       <div className={styles.badges}>
-        <span className={`${styles.pill} ${styles.envLabel}`}>NEON DB</span>
+        <span className={`${styles.pill} ${styles.envLabel}`}>DEMO DATABASE</span>
         <span className={`${styles.pill} ${styles.readOnlyLabel}`}>READ-ONLY</span>
         <span className={`${styles.pill} ${pillClass}`} role="status">
           <span className={`${styles.dot} ${dotClass}`} aria-hidden="true" />

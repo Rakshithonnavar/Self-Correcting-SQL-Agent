@@ -16,6 +16,7 @@ import {
 import type { SuggestedCategory } from "./components/SuggestedQuestions/SuggestedQuestions";
 import { SuggestedQuestions } from "./components/SuggestedQuestions/SuggestedQuestions";
 import { CheckIcon, MenuIcon } from "./components/icons/Icons";
+import { useDatabaseHealth } from "./hooks/useDatabaseHealth";
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useQuery } from "./hooks/useQuery";
 import { useSchema } from "./hooks/useSchema";
@@ -28,7 +29,7 @@ import { useSchema } from "./hooks/useSchema";
  * both files together instead of silently drifting apart. */
 const SIDEBAR_DRAWER_BREAKPOINT = "(max-width: 860px)";
 
-const GITHUB_URL = "https://github.com/Rakshithonnavar/Self-Correcting-SQL-Agent";
+const GITHUB_URL = "https://github.com/";
 
 const SUGGESTED_CATEGORIES: SuggestedCategory[] = [
   {
@@ -62,8 +63,20 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const questionInputRef = useRef<HTMLTextAreaElement>(null);
   const isNarrowViewport = useMediaQuery(SIDEBAR_DRAWER_BREAKPOINT);
+  const { status: dbHealthStatus, latencyMs } = useDatabaseHealth();
 
-  const connectionStatus = schemaError ? "error" : schemaLoading ? "connecting" : "connected";
+  // The initial "connecting"/"connected" read comes from the one-shot
+  // GET /schema fetch (useSchema) — the page's very first signal that a
+  // database is reachable at all. Once that has succeeded, the live
+  // GET /health/db poll (useDatabaseHealth) takes over: if the database
+  // drops afterward, the pill reflects that real, current state instead
+  // of staying frozen on the first load's outcome.
+  const connectionStatus =
+    schemaError || (!schemaLoading && dbHealthStatus === "error")
+      ? "error"
+      : schemaLoading
+        ? "connecting"
+        : "connected";
 
   function handlePick(question: string) {
     setQuestionDraft(question);
@@ -111,6 +124,7 @@ export default function App() {
         connectionStatus={connectionStatus}
         dialect={schema?.dialect ?? null}
         githubUrl={GITHUB_URL}
+        latencyMs={connectionStatus === "connected" ? latencyMs : null}
       />
 
       <div className={styles.body}>
@@ -198,7 +212,7 @@ export default function App() {
       </div>
 
       <footer className={styles.footer}>
-        Built to rectify · FastAPI + Gemini + PostgreSQL · self-correcting on every query.🚀
+        Portfolio project · FastAPI + Gemini + PostgreSQL (Neon) · self-correcting on every query
       </footer>
     </div>
   );

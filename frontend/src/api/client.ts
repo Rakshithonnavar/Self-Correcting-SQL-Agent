@@ -1,4 +1,4 @@
-import type { ApiErrorBody, QueryRequest, QueryResponse, SchemaResponse } from "./types";
+import type { ApiErrorBody, DatabaseHealth, QueryRequest, QueryResponse, SchemaResponse } from "./types";
 
 /**
  * The backend's base URL. Vite only ever inlines variables prefixed
@@ -124,4 +124,12 @@ export function postQuery(body: QueryRequest, signal?: AbortSignal): Promise<Que
  * docstring for why) — safe to call once on app load. */
 export function getSchema(signal?: AbortSignal): Promise<SchemaResponse> {
   return request<SchemaResponse>("/schema", { method: "GET" }, signal);
+}
+
+/** GET /health/db. Always resolves (the backend answers 200 whether or
+ * not the database itself is reachable — see that route's docstring);
+ * the real liveness result is in the response body's `connected` field,
+ * not the HTTP status. Safe to call on a short poll interval. */
+export function getDatabaseHealth(signal?: AbortSignal): Promise<DatabaseHealth> {
+  return request<DatabaseHealth>("/health/db", { method: "GET" }, signal);
 }
