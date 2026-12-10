@@ -97,6 +97,79 @@ describe("useDatabaseHealth", () => {
     expect(call).toBeGreaterThanOrEqual(2);
   });
 
+  // RCA: the header pill could show "Connection failed" for up to a full
+  // poll interval after a purely transient hiccup had already passed —
+  // long enough to span an entirely successful query asked in the
+  // meantime. Fix: re-check much sooner than the normal interval right
+  // after an error, so a real recovery shows up in a few seconds.
+  // RETRY_AFTER_ERROR_MS mirrors the hook's own internal constant.
+  const RETRY_AFTER_ERROR_MS = 3_000;
+
+  it("re-checks sooner than the normal poll interval after an error, not after the full interval", async () => {
+    vi.useFakeTimers();
+    let call = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        call += 1;
+        return Promise.resolve(jsonResponse(DISCONNECTED_BODY));
+      }),
+    );
+
+    // A long normal interval — if the fix weren't in place, the next
+    // poll wouldn't fire until this elapses.
+    renderHook(() => useDatabaseHealth(15_000));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0); // first poll: reports error
+    });
+    expect(call).toBe(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RETRY_AFTER_ERROR_MS);
+    });
+    // A second check already happened, well before the 15s normal interval.
+    expect(call).toBe(2);
+  });
+
+  it("falls back to the normal poll interval again once a check succeeds", async () => {
+    vi.useFakeTimers();
+    let call = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        call += 1;
+        // error, then recovered, then would-be-premature re-checks should NOT happen
+        return Promise.resolve(jsonResponse(call === 1 ? DISCONNECTED_BODY : CONNECTED_BODY));
+      }),
+    );
+
+    const { result } = renderHook(() => useDatabaseHealth(15_000));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0); // call 1: error
+    });
+    expect(result.current.status).toBe("error");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RETRY_AFTER_ERROR_MS); // call 2: recovers
+    });
+    expect(result.current.status).toBe("connected");
+    expect(call).toBe(2);
+
+    // Now back on the normal (long) cadence — a short wait should NOT
+    // trigger another call.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RETRY_AFTER_ERROR_MS);
+    });
+    expect(call).toBe(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(call).toBe(3);
+  });
+
   it("stops polling once unmounted", async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(CONNECTED_BODY));

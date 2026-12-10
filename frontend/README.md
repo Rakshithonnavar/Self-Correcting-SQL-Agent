@@ -144,3 +144,32 @@ backend reports `engine.dialect.name`, which for a Postgres/Neon connection is `
 SQLAlchemy's). In production this means the header has likely always shown the raw string
 "postgresql" rather than "PostgreSQL". Left as a separate, explicit follow-up rather than folded
 silently into this change.
+
+### RCA follow-up: a transient failure could leave the pill wrong for seconds
+
+**Symptom observed in production**: the header pill briefly showed "Connection failed" at the same
+moment a query asked by the user succeeded.
+
+**Root cause, confirmed by reading the code rather than guessed**: not a stale pooled connection —
+`get_engine()` (`backend/app/db/connection.py`) already sets `pool_pre_ping=True` for Postgres
+specifically to guard against Neon's serverless auto-suspend silently closing a pooled connection,
+and both `/health/db` and `/query` share that one engine, so a dead pooled connection would be
+caught and transparently replaced for both paths identically. The actual gap: `check_database_health`
+made exactly one connection attempt, with no retry, while the poll fires automatically every 15
+seconds regardless of what the user is doing. A transient failure *establishing a brand-new
+connection* (something pre-ping — which only re-validates connections already sitting in the pool —
+can't help with) during a Render/Neon free-tier resume-from-idle could cause one automatic poll to
+report disconnected; the next real recovery check wasn't due for up to 15 more seconds. A query
+clicked a few seconds later, by human reaction time, landed after the transient had already passed
+and succeeded on its own first attempt — while the stale pill from the earlier failed poll was still
+showing.
+
+**Fix, two parts, so the stale window shrinks in both directions**:
+- `check_database_health` (`backend/app/core/health.py`) now retries once, after a short 0.3s pause,
+  before concluding the database is unreachable — absorbing the single-attempt transient failures
+  described above before they ever reach the frontend. `latency_ms` reflects the full attempt
+  sequence (including the retry and its delay), never just the final try, so a retried-into-success
+  check is never mistaken for one that was fast from the start.
+- `useDatabaseHealth` (`src/hooks/useDatabaseHealth.ts`) re-checks 3 seconds after any error, instead
+  of waiting out the full 15-second interval, falling back to the normal cadence again as soon as a
+  check succeeds — bounding the worst-case staleness window to a few seconds instead of up to 15.

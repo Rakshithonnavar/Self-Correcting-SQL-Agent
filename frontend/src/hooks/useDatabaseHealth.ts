@@ -14,19 +14,32 @@ export interface UseDatabaseHealthResult {
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 15_000;
+// RCA follow-up (found after this hook shipped): the header pill could
+// show "Connection failed" for up to a full poll interval after a purely
+// transient hiccup had already passed — long enough to span an
+// entirely successful query asked in the meantime. The backend side of
+// the fix (app/core/health.py) now retries once internally before
+// reporting disconnected at all; this constant is the other half; once
+// a check *does* come back as an error, re-check much sooner than the
+// normal cadence, so a real recovery is reflected in a few seconds
+// instead of up to DEFAULT_POLL_INTERVAL_MS later. Falls back to the
+// normal interval again as soon as a check succeeds.
+const RETRY_AFTER_ERROR_MS = 3_000;
 
 /**
- * Polls GET /health/db on a fixed interval and reports the real, current
- * liveness of the connected database — not the one-time outcome of the
- * initial GET /schema fetch (hooks/useSchema.ts), which can go stale the
- * moment the database drops after the page has already loaded.
+ * Polls GET /health/db and reports the real, current liveness of the
+ * connected database — not the one-time outcome of the initial GET
+ * /schema fetch (hooks/useSchema.ts), which can go stale the moment the
+ * database drops after the page has already loaded.
  *
  * Uses a self-scheduling setTimeout chain, not setInterval: each poll only
  * schedules the next one once it has actually finished, so a slow request
  * can never overlap with the next tick. Only one request is ever in
  * flight; an unmount (or a React Strict Mode double-invoke) aborts
  * whatever is pending via the same AbortController the request hook
- * pattern elsewhere in this app (useSchema, useQuery) already uses.
+ * pattern elsewhere in this app (useSchema, useQuery) already uses. The
+ * delay before the *next* poll is RETRY_AFTER_ERROR_MS right after a
+ * failure, and pollIntervalMs otherwise — see RETRY_AFTER_ERROR_MS above.
  */
 export function useDatabaseHealth(
   pollIntervalMs: number = DEFAULT_POLL_INTERVAL_MS,
@@ -43,6 +56,7 @@ export function useDatabaseHealth(
     async function poll() {
       const controller = new AbortController();
       controllerRef.current = controller;
+      let succeeded = false;
 
       try {
         const health = await getDatabaseHealth(controller.signal);
@@ -52,6 +66,7 @@ export function useDatabaseHealth(
           setStatus("connected");
           setLatencyMs(health.latency_ms);
           setError(null);
+          succeeded = true;
         } else {
           setStatus("error");
           setLatencyMs(null);
@@ -65,7 +80,7 @@ export function useDatabaseHealth(
         setError("Could not reach the backend to check the database connection.");
       } finally {
         if (!cancelled) {
-          timeoutId = setTimeout(poll, pollIntervalMs);
+          timeoutId = setTimeout(poll, succeeded ? pollIntervalMs : RETRY_AFTER_ERROR_MS);
         }
       }
     }
