@@ -8,9 +8,9 @@ describe("Header", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Connected · PostgreSQL · 42 ms");
   });
 
-  it("recognizes SQLAlchemy's postgresql dialect name", () => {
-    render(<Header connectionStatus="connected" dialect="postgresql" />);
-    expect(screen.getByRole("status")).toHaveTextContent("Connected · PostgreSQL");
+  it("labels the real backend dialect value 'postgresql' as PostgreSQL", () => {
+    render(<Header connectionStatus="connected" dialect="postgresql" latencyMs={42} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Connected · PostgreSQL · 42 ms");
   });
 
   it("omits the latency segment entirely when none has been measured yet", () => {
