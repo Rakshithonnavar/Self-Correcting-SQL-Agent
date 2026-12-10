@@ -45,7 +45,7 @@ export function Header({ connectionStatus, dialect, githubUrl, latencyMs }: Head
 
   const label =
     connectionStatus === "connected" && dialect
-      ? `Connected · ${dialect === "postgres" ? "PostgreSQL" : dialect}` +
+      ? `Connected · ${dialect === "postgres" || dialect === "postgresql" ? "PostgreSQL" : dialect}` +
         (typeof latencyMs === "number" ? ` · ${Math.round(latencyMs)} ms` : "")
       : STATUS_COPY[connectionStatus];
 
