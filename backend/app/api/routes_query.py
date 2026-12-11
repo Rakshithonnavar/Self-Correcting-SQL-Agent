@@ -84,6 +84,14 @@ get_schema_snapshot_cached()/populate_sample_values_cached() return value.
 table_selection has no cache at all (it's in-memory string matching
 against the already-loaded schema, already cheap enough that caching it
 would add more overhead than it saves), so its `cached` is always False.
+
+Step 5 (audit log follow-up) adds one call to
+app.core.audit_log.log_query_audit_event() on every outcome, success or
+not — see that module's own docstring for what's recorded, why it's a
+structured log line rather than a database table, and why query results
+themselves are deliberately excluded. `duration_ms` reuses
+trace.total_duration_ms rather than re-measuring, so the audit record and
+the trace the user sees always agree on how long the request took.
 """
 
 from __future__ import annotations
@@ -96,6 +104,7 @@ from pydantic import BaseModel
 from sqlalchemy.engine import Engine
 
 from app.config import Settings, get_settings
+from app.core.audit_log import QueryAuditEvent, log_query_audit_event
 from app.core.correction_loop import CorrectionAttempt, generate_and_execute_with_correction
 from app.core.errors import EmptySchemaError
 from app.core.llm_client import LLMClient
@@ -258,6 +267,18 @@ def run_query(
     )
 
     if outcome.result is None:
+        last_attempt = outcome.attempts[-1] if outcome.attempts else None
+        log_query_audit_event(
+            QueryAuditEvent(
+                question=request.question,
+                sql=outcome.final_sql,
+                outcome="failed",
+                attempt_count=outcome.attempt_count,
+                duration_ms=trace.total_duration_ms,
+                blocked_by_guardrail=bool(last_attempt and last_attempt.stage == "validation"),
+                error=outcome.error,
+            )
+        )
         return QueryResponse(
             question=request.question,
             sql=outcome.final_sql,
@@ -266,6 +287,17 @@ def run_query(
             trace=trace,
         )
 
+    log_query_audit_event(
+        QueryAuditEvent(
+            question=request.question,
+            sql=outcome.final_sql,
+            outcome="success",
+            attempt_count=outcome.attempt_count,
+            duration_ms=trace.total_duration_ms,
+            row_count=outcome.result.row_count,
+            truncated=outcome.truncated,
+        )
+    )
     return QueryResponse(
         question=request.question,
         sql=outcome.final_sql,

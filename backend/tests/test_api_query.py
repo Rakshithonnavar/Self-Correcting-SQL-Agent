@@ -426,3 +426,74 @@ def test_query_endpoint_requires_question_field(client):
     test_client, _ = client
     response = test_client.post("/query", json={})
     assert response.status_code == 422
+
+
+# --- Step 5 (audit log): one structured "app.audit" record per request ---
+
+
+def test_a_successful_query_emits_exactly_one_audit_record(client, caplog):
+    import json
+    import logging
+
+    caplog.set_level(logging.INFO, logger="app.audit")
+    test_client, _ = client
+
+    response = test_client.post("/query", json={"question": "Show me all assets"})
+    assert response.status_code == 200
+
+    audit_records = [r for r in caplog.records if r.name == "app.audit"]
+    assert len(audit_records) == 1
+    record = json.loads(audit_records[0].message)
+    assert record["outcome"] == "success"
+    assert record["question"] == "Show me all assets"
+    assert record["row_count"] == 1
+    assert record["blocked_by_guardrail"] is False
+    assert record["error"] is None
+    # The audit record's duration must agree with what the user actually
+    # sees in the execution trace, not a second, independent measurement.
+    trace_duration = response.json()["trace"]["total_duration_ms"]
+    assert record["duration_ms"] == pytest.approx(trace_duration, abs=1)
+
+
+def test_a_guardrail_blocked_query_emits_an_audit_record_flagged_as_such(client, caplog):
+    import json
+    import logging
+
+    caplog.set_level(logging.INFO, logger="app.audit")
+    test_client, fake_llm = client
+    fake_llm._response = "DELETE FROM assets"
+
+    response = test_client.post("/query", json={"question": "anything"})
+
+    assert response.status_code == 200
+    audit_records = [r for r in caplog.records if r.name == "app.audit"]
+    assert len(audit_records) == 1
+    record = json.loads(audit_records[0].message)
+    assert record["outcome"] == "failed"
+    assert record["blocked_by_guardrail"] is True
+    assert record["row_count"] is None
+    assert record["error"] is not None
+
+
+def test_a_self_corrected_success_still_emits_exactly_one_audit_record(client, caplog):
+    # Step 4's self-correction can take several attempts before
+    # succeeding — the audit log must record the final outcome once, not
+    # once per attempt (that per-attempt detail already lives in the
+    # execution trace, not the audit log).
+    import json
+    import logging
+
+    caplog.set_level(logging.INFO, logger="app.audit")
+    test_client, fake_llm = client
+    responses = iter(["SELECT * FROM asets", "SELECT * FROM assets"])
+    fake_llm._responder = lambda _prompt: next(responses)
+    fake_llm._response = None
+
+    response = test_client.post("/query", json={"question": "show me all assets"})
+
+    assert response.status_code == 200
+    audit_records = [r for r in caplog.records if r.name == "app.audit"]
+    assert len(audit_records) == 1
+    record = json.loads(audit_records[0].message)
+    assert record["outcome"] == "success"
+    assert record["attempt_count"] == 2

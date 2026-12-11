@@ -14,8 +14,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api import routes_health, routes_query, routes_schema
 from app.api.errors import register_exception_handlers
 from app.config import get_settings
+from app.logging_config import configure_logging
 
 settings = get_settings()
+configure_logging(settings)
 
 app = FastAPI(title="Self-Correcting SQL Agent", version="0.1.0")
 
