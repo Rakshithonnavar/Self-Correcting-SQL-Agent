@@ -287,12 +287,14 @@ def test_does_not_report_truncated_when_under_the_limit(seeded_engine, schema):
     assert outcome.result.row_count == 1
 
 
-def test_corrects_a_bad_cased_literal_using_sampled_values(seeded_engine, schema):
-    """Step 6 (Phase 2): a literal that doesn't match a column's real
-    sampled values is corrected the same way a bad table name is. This
-    mirrors what routes_query.py does in production: populate_sample_values
-    runs against `schema` before the loop starts, so the loop picks up the
-    same known_values on every attempt without recomputing them."""
+def test_a_literal_absent_from_sampled_values_succeeds_with_an_empty_result(seeded_engine, schema):
+    """Step 7's eval harness showed Step 6 (Phase 2)'s old known-value
+    guardrail was too aggressive: a question naming a value genuinely
+    absent from the data was rejected as unsafe and retried to exhaustion
+    instead of just running and coming back empty. app.core.sql_safety no
+    longer checks literals against sampled values, so a single attempt
+    here is treated as a normal, successful, zero-row result - not a
+    correctable failure."""
     with seeded_engine.begin() as conn:
         conn.execute(text("ALTER TABLE assets ADD COLUMN criticality TEXT"))
         conn.execute(text("UPDATE assets SET criticality = 'high' WHERE id = 1"))
@@ -302,25 +304,15 @@ def test_corrects_a_bad_cased_literal_using_sampled_values(seeded_engine, schema
     schema = get_schema_snapshot(seeded_engine)
     populate_sample_values(seeded_engine, schema, max_distinct=12)
 
-    responses = iter(
-        [
-            "SELECT * FROM assets WHERE criticality = 'High'",  # wrong case
-            "SELECT * FROM assets WHERE criticality = 'high'",  # corrected
-        ]
-    )
-
-    def responder(_prompt: str) -> str:
-        return next(responses)
-
-    llm = FakeLLMClient(responder=responder)
+    llm = FakeLLMClient(response="SELECT * FROM assets WHERE criticality = 'critical'")
     outcome = generate_and_execute_with_correction(
         "show critical assets", schema, llm, seeded_engine, max_attempts=3
     )
 
     assert outcome.error is None
-    assert outcome.attempt_count == 2
-    assert "'High' is not a value" in outcome.attempts[0].error
-    assert "high" in llm.calls[1]  # the correction prompt names the real value
+    assert outcome.attempt_count == 1  # no retry - this was never rejected
+    assert outcome.result is not None
+    assert outcome.result.row_count == 0  # honestly empty, not corrected
 
 
 # --- Step 9 Phase 2: real stage labels and timing on every attempt ----------

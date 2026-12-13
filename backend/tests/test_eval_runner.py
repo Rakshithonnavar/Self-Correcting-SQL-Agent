@@ -185,27 +185,25 @@ def test_run_eval_case_reports_the_error_when_every_attempt_fails(engine):
     assert outcome.attempts == 2
 
 
-def test_run_eval_case_self_corrects_a_bad_cased_literal(engine):
-    """Step 6 (Phase 1 + 2) and Step 7 working together: the harness
-    samples 'criticality' values itself (same as routes_query.py does),
-    so a wrong-case literal is caught and corrected within the eval run."""
-    responses = iter(
-        [
-            "SELECT COUNT(*) FROM assets WHERE criticality = 'High'",  # wrong case
-            "SELECT COUNT(*) FROM assets WHERE criticality = 'high'",  # corrected
-        ]
-    )
+def test_run_eval_case_does_not_correct_a_bad_cased_literal(engine):
+    """Step 7's eval harness is exactly what surfaced the problem with
+    Step 6 (Phase 2)'s old known-value guardrail: app.core.sql_safety no
+    longer rejects a literal absent from the sampled values, so a
+    wrong-case literal is no longer caught and corrected within the eval
+    run - it executes once, comes back with a mismatched (empty) answer,
+    and the case is honestly recorded as failed rather than silently
+    retried into a false pass."""
     case = EvalCase(
         id="count_high",
         question="how many high criticality assets are there?",
         reference_sql="SELECT COUNT(*) FROM assets WHERE criticality = 'high'",
     )
-    llm = FakeLLMClient(responder=lambda _prompt: next(responses))
+    llm = FakeLLMClient(response="SELECT COUNT(*) FROM assets WHERE criticality = 'High'")
 
     outcome = run_eval_case(case, engine, llm, Settings())
 
-    assert outcome.passed is True
-    assert outcome.attempts == 2
+    assert outcome.passed is False
+    assert outcome.attempts == 1
 
 
 def test_run_eval_runs_every_case_in_order(engine):

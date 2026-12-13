@@ -12,6 +12,21 @@ calls it lives in app/core/correction_loop.py, not here — this module
 stays limited to "turn a prompt into a SQL string", regardless of which
 prompt.
 
+Step 7's eval run surfaced a real failure worth a permanent fix: asked
+for a value that doesn't exist in the data ("the QA environment", when
+only dev/staging/production exist), the model silently substituted a
+different, real value it had seen in the schema's sample data instead of
+using the literal value the user named — turning an honest zero-row
+answer into a wrong one. Both prompts below now say explicitly to use a
+named literal value exactly as given, never to substitute a different
+real one, so an unmatched filter returns zero rows truthfully rather
+than quietly answering a different question. This is deliberately one
+general rule, not a special case for "QA"/environment specifically —
+app.eval.dataset.py's test_cases/unknown_* cases check it generalizes to
+an unrelated column (vulnerability status) too, since a rule narrow
+enough to only fix the one eval case that exposed it would be fitted to
+the eval set rather than the actual problem.
+
 Step 8 adds a `dialect` parameter to both prompts: the model is told which
 SQL dialect to target (SQLite locally, PostgreSQL/Neon in production), so
 it never has a reason to write a dialect-specific construct (SQLite's
@@ -47,6 +62,11 @@ Rules:
 - Only SELECT statements are allowed. Never write INSERT, UPDATE, DELETE, DROP, or ALTER.
 - Write {dialect} SQL. Use only syntax, functions, and date/string handling that {dialect} \
 supports — never another dialect's equivalents.
+- When the question names a specific literal value to filter on (a status, category, name, \
+environment, etc.), use that exact value in the query, even if it does not appear among any \
+sample values shown in the schema below. Never substitute a different, real value instead — \
+if the named value genuinely is not in the data, the correct answer is a query that returns \
+zero rows, not a query that silently answers a different question.
 
 SCHEMA:
 {schema}
@@ -65,6 +85,13 @@ Rules:
 - Only SELECT statements are allowed. Never write INSERT, UPDATE, DELETE, DROP, or ALTER.
 - Write {dialect} SQL. Use only syntax, functions, and date/string handling that {dialect} \
 supports — never another dialect's equivalents.
+- When the question names a specific literal value to filter on (a status, category, name, \
+environment, etc.), use that exact value in the query, even if it does not appear among any \
+sample values shown in the schema below. Never substitute a different, real value instead — \
+if the named value genuinely is not in the data, the correct answer is a query that returns \
+zero rows, not a query that silently answers a different question. This applies here too: fix \
+only the specific problem described below, and do not change which literal value the query \
+filters on unless the error itself is about that value.
 
 SCHEMA:
 {schema}

@@ -209,11 +209,13 @@ def test_query_endpoint_can_disable_sample_value_hints_via_settings():
     assert "[values:" not in fake_llm.calls[0]
 
 
-def test_query_endpoint_self_corrects_a_bad_cased_literal():
-    """Step 6 (Phase 2), end to end: the endpoint samples 'criticality'
-    values via Phase 1's populate_sample_values, then Phase 2's guardrail
-    rejects the wrong-case literal and the correction loop retries with
-    the real one - all through the real route, not the loop directly."""
+def test_query_endpoint_runs_a_literal_absent_from_sampled_values_as_is():
+    """Step 7's eval harness showed Step 6 (Phase 2)'s old known-value
+    guardrail was too aggressive: a value genuinely absent from the data
+    was rejected as unsafe and retried to exhaustion instead of just
+    running and coming back empty. The endpoint no longer blocks or
+    retries this - it's a single successful attempt with an honest,
+    empty result - all through the real route, not the loop directly."""
     engine = create_engine(
         "sqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -232,13 +234,7 @@ def test_query_endpoint_self_corrects_a_bad_cased_literal():
                 {"id": i, "name": f"asset-{i}", "crit": crit},
             )
 
-    responses = iter(
-        [
-            "SELECT * FROM assets WHERE criticality = 'Critical'",  # wrong case
-            "SELECT * FROM assets WHERE criticality = 'critical'",  # corrected
-        ]
-    )
-    fake_llm = FakeLLMClient(responder=lambda _prompt: next(responses))
+    fake_llm = FakeLLMClient(response="SELECT * FROM assets WHERE criticality = 'Critical'")
     app.dependency_overrides[get_engine] = lambda: engine
     app.dependency_overrides[get_llm_client] = lambda: fake_llm
     try:
@@ -250,9 +246,9 @@ def test_query_endpoint_self_corrects_a_bad_cased_literal():
     body = response.json()
     assert response.status_code == 200
     assert body["error"] is None
-    assert body["attempts"] == 2
-    assert body["row_count"] == 1
-    assert body["zero_rows"] is False
+    assert body["attempts"] == 1  # no retry - this was never rejected
+    assert body["row_count"] == 0  # honestly empty, not corrected
+    assert body["zero_rows"] is True
 
 
 def test_query_endpoint_reports_zero_rows_on_a_genuinely_empty_result(client):

@@ -134,6 +134,34 @@ EVAL_CASES: list[EvalCase] = [
         reference_sql="SELECT COUNT(*) FROM vulnerabilities WHERE status = 'fixed'",
         category="filter",
     ),
+    EvalCase(
+        id="nonexistent_status_filter",
+        question="How many vulnerabilities have a status of 'archived'?",
+        reference_sql="SELECT COUNT(*) FROM vulnerabilities WHERE status = 'archived'",
+        category="edge_case",
+        notes=(
+            "'archived' is not a real status (open/fixed/accepted only, per "
+            "app/db/seed_data.py's seeding logic) - the reference is genuinely 0. A second, "
+            "different-column check of the same failure mode as "
+            "nonexistent_environment_filter: the model substituting a real status instead of "
+            "honestly returning zero rows. Added alongside the sql_generator.py prompt rule "
+            "meant to fix this generally, not just for 'environment' specifically."
+        ),
+    ),
+    EvalCase(
+        id="nonexistent_owner_team_filter",
+        question="List the assets owned by the 'infrastructure' team.",
+        reference_sql="SELECT name FROM assets WHERE owner_team = 'infrastructure'",
+        category="edge_case",
+        notes=(
+            "'infrastructure' is not a real owner_team (TEAMS in app/db/seed_data.py is "
+            "platform/payments/growth/security/data/mobile) - the reference is genuinely "
+            "empty. A third check of the same substitution failure mode, on yet another "
+            "column, so the prompt fix is measured against more than the one case that "
+            "originally exposed it. NB: 'platform' itself is a real team name here, so it is "
+            "deliberately not used as the 'missing' value in this case."
+        ),
+    ),
 ]
 
 
