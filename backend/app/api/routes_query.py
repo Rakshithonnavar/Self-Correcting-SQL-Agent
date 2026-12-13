@@ -92,6 +92,18 @@ structured log line rather than a database table, and why query results
 themselves are deliberately excluded. `duration_ms` reuses
 trace.total_duration_ms rather than re-measuring, so the audit record and
 the trace the user sees always agree on how long the request took.
+
+Step 11 adds rate limiting ahead of everything else in this file: the
+`dependencies=[Depends(enforce_query_rate_limit)]` below runs before
+run_query()'s own body, so a caller over any of app.core.rate_limiter's
+three limits gets a 429 (via RateLimitExceededError -> app/api/errors.py)
+without this route's schema introspection, table selection, or the LLM
+ever being reached — a blocked question costs this app nothing beyond the
+limiter's own O(1) check. See app/core/rate_limiter.py's module docstring
+for what each limit protects and why; see app/config.py's
+rate_limit_per_ip_per_minute / rate_limit_per_ip_per_day /
+rate_limit_global_per_day / rate_limit_trust_forwarded_for for how to
+tune or retarget it without touching code.
 """
 
 from __future__ import annotations
@@ -99,22 +111,63 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy.engine import Engine
 
 from app.config import Settings, get_settings
 from app.core.audit_log import QueryAuditEvent, log_query_audit_event
 from app.core.correction_loop import CorrectionAttempt, generate_and_execute_with_correction
-from app.core.errors import EmptySchemaError
+from app.core.errors import EmptySchemaError, RateLimitExceededError
 from app.core.llm_client import LLMClient
+from app.core.rate_limiter import QueryRateLimiter
 from app.core.schema_cache import SampleValueCache, SchemaStructureCache
 from app.core.schema_introspector import get_schema_snapshot_cached, populate_sample_values_cached
 from app.core.schema_selector import select_relevant_tables
 from app.db.connection import get_engine
-from app.dependencies import get_llm_client, get_sample_value_cache, get_schema_structure_cache
+from app.dependencies import (
+    get_llm_client,
+    get_query_rate_limiter,
+    get_sample_value_cache,
+    get_schema_structure_cache,
+)
 
 router = APIRouter()
+
+
+def _client_ip(request: Request, settings: Settings) -> str:
+    """The IP app.core.rate_limiter.QueryRateLimiter should count this
+    request against. Only trusts the X-Forwarded-For header when
+    settings.rate_limit_trust_forwarded_for is explicitly on (see that
+    setting's own docstring in app/config.py for why this must stay off
+    unless the deployment genuinely guarantees the header is real) -
+    otherwise, falls back to the raw TCP peer address FastAPI itself saw,
+    which a caller cannot forge over the network."""
+    if settings.rate_limit_trust_forwarded_for:
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            # The header can read "client, proxy1, proxy2" when several
+            # hops added to it; the leftmost entry is the original client.
+            return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def enforce_query_rate_limit(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    limiter: QueryRateLimiter = Depends(get_query_rate_limiter),
+) -> None:
+    """FastAPI dependency wired into POST /query only (see the router
+    decorator below) - GET /health and GET /schema are deliberately never
+    rate-limited, so the frontend's health-check polling (app.core.health)
+    can never itself be throttled into reporting a false disconnect."""
+    result = limiter.check(_client_ip(request, settings))
+    if not result.allowed:
+        raise RateLimitExceededError(
+            f"Rate limit exceeded: {result.reason}",
+            reason=result.reason,
+            retry_after_seconds=result.retry_after_seconds,
+        )
 
 
 class QueryRequest(BaseModel):
@@ -215,7 +268,9 @@ def _attempt_trace(attempt: CorrectionAttempt) -> AttemptTrace:
     )
 
 
-@router.post("/query", response_model=QueryResponse)
+@router.post(
+    "/query", response_model=QueryResponse, dependencies=[Depends(enforce_query_rate_limit)]
+)
 def run_query(
     request: QueryRequest,
     engine: Engine = Depends(get_engine),

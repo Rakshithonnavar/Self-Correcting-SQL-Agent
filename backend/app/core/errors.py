@@ -88,3 +88,20 @@ class QueryTimeoutError(AgentError):
     (the LLM, not the database, was slow): this means the database
     itself is taking too long on an otherwise-valid-looking query,
     usually because it scans far more data than the question needed."""
+
+
+# --- Rate limiting -----------------------------------------------------------
+
+
+class RateLimitExceededError(AgentError):
+    """A caller exceeded one of app.core.rate_limiter.QueryRateLimiter's
+    limits on POST /query. `reason` is which window was hit
+    ("per_ip_minute", "per_ip_day", or "global_day") and
+    `retry_after_seconds` is how long until that specific window has
+    room again - both are surfaced to the client so a well-behaved caller
+    (or the frontend) knows exactly when to try again instead of guessing."""
+
+    def __init__(self, message: str, reason: str, retry_after_seconds: int) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.retry_after_seconds = retry_after_seconds

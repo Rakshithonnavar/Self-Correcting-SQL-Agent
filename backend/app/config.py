@@ -72,6 +72,28 @@ class Settings(BaseSettings):
     schema_structure_cache_ttl_seconds: float = 300.0
     schema_sample_value_cache_ttl_seconds: float = 300.0
 
+    # Step 11: rate limiting on POST /query (see app/core/rate_limiter.py
+    # for what each of these three numbers actually protects). This demo's
+    # URL is public, so these are the only backstop on daily Gemini/Neon
+    # free-tier spend - change these three to tune how strict the limiter
+    # is, no code changes required.
+    rate_limit_per_ip_per_minute: int = 10
+    rate_limit_per_ip_per_day: int = 50
+    rate_limit_global_per_day: int = 300
+
+    # Render's edge is the only way a request reaches this app in
+    # production - it proxies internally, so every request the process
+    # sees already carries an X-Forwarded-For header naming the real
+    # visitor, and nothing on the public internet can reach this process
+    # directly to forge that header instead. Locally (and in any
+    # deployment without that same guarantee), this must stay False so the
+    # limiter uses the raw TCP peer address - trusting the header there
+    # would let a caller claim to be any IP it likes and dodge the limiter
+    # entirely. Set RATE_LIMIT_TRUST_FORWARDED_FOR=true only in the
+    # deployed environment's own config (e.g. Render's dashboard), never
+    # as the code default.
+    rate_limit_trust_forwarded_for: bool = False
+
     def cors_origin_list(self) -> list[str]:
         """CORS_ORIGINS is a single comma-separated string in .env; split it here."""
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

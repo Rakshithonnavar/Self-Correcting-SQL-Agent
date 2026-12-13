@@ -25,8 +25,9 @@ from app.core.errors import (
     UnsafeSQLError,
 )
 from app.core.llm_client import FakeLLMClient
+from app.core.rate_limiter import QueryRateLimiter
 from app.db.connection import get_engine
-from app.dependencies import get_llm_client
+from app.dependencies import get_llm_client, get_query_rate_limiter
 from app.main import app
 
 
@@ -56,6 +57,13 @@ def empty_engine():
 def _client_with_llm(seeded_engine, llm):
     app.dependency_overrides[get_engine] = lambda: seeded_engine
     app.dependency_overrides[get_llm_client] = lambda: llm
+    # This file's own subject is error mapping, not rate limiting - give
+    # every test here a limiter with no real ceiling so none of them can
+    # collide with each other or with test_api_query.py's many /query
+    # calls (all sharing the real limiter's lru_cache singleton otherwise).
+    app.dependency_overrides[get_query_rate_limiter] = lambda: QueryRateLimiter(
+        per_ip_per_minute=100_000, per_ip_per_day=100_000, global_per_day=100_000
+    )
     return TestClient(app, raise_server_exceptions=False)
 
 

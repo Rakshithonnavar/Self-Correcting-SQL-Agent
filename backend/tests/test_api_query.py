@@ -11,6 +11,14 @@ seeded the fixture. A plain sqlite:///:memory: engine hands out a FRESH,
 empty in-memory database to each new connection/thread, so the seeded row
 silently disappears. StaticPool forces every checkout to reuse the same
 single connection, so the seeded data is actually visible to the request.
+
+Step 11 also adds an autouse fixture overriding get_query_rate_limiter
+with a limiter whose limits are high enough that this whole file's many
+/query calls (TestClient's fixed "testclient" peer address means every
+call in this process looks like the same IP) can never collide with each
+other. Rate limiting's own enforcement is proven separately, in
+tests/test_api_rate_limit.py, with a dedicated low-limit override - this
+file is about the query endpoint's own behavior, not the limiter.
 """
 
 import pytest
@@ -20,8 +28,9 @@ from sqlalchemy.pool import StaticPool
 
 from app.config import Settings, get_settings
 from app.core.llm_client import FakeLLMClient
+from app.core.rate_limiter import QueryRateLimiter
 from app.db.connection import get_engine
-from app.dependencies import get_llm_client
+from app.dependencies import get_llm_client, get_query_rate_limiter
 from app.main import app
 
 
@@ -36,6 +45,24 @@ def seeded_engine():
         conn.execute(text("CREATE TABLE assets (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"))
         conn.execute(text("INSERT INTO assets (id, name) VALUES (1, 'payments-api')"))
     return engine
+
+
+@pytest.fixture(autouse=True)
+def _disable_rate_limiting():
+    """This file is about the query endpoint's own behavior, not the
+    limiter - every test here (whether or not it uses the `client` fixture
+    below) shares the same real get_query_rate_limiter lru_cache singleton
+    unless overridden, and this file alone makes far more than
+    settings.rate_limit_per_ip_per_minute's default of /query calls in a
+    single test run. A limiter with no real ceiling removes that
+    cross-test coupling; rate limiting's own enforcement is proven
+    separately, with a deliberately low limit, in
+    tests/test_api_rate_limit.py."""
+    app.dependency_overrides[get_query_rate_limiter] = lambda: QueryRateLimiter(
+        per_ip_per_minute=100_000, per_ip_per_day=100_000, global_per_day=100_000
+    )
+    yield
+    app.dependency_overrides.pop(get_query_rate_limiter, None)
 
 
 @pytest.fixture

@@ -31,6 +31,7 @@ from app.core.errors import (
     LLMQuotaExceededError,
     LLMUnavailableError,
     QueryTimeoutError,
+    RateLimitExceededError,
     SQLGenerationError,
     UnsafeSQLError,
 )
@@ -40,6 +41,17 @@ logger = logging.getLogger(__name__)
 # (exception class, HTTP status, machine code, client message, log level).
 # Order matters: first isinstance match wins, so subclasses come before LLMError.
 _RULES: tuple[tuple[type[AgentError], int, str, str, int], ...] = (
+    (
+        # Step 11: checked before the LLM is ever called (see
+        # app/api/routes_query.py's rate-limit dependency), but it's still
+        # an AgentError raised from inside a request, so it's mapped the
+        # same way as everything else here, not special-cased in the route.
+        RateLimitExceededError,
+        429,
+        "rate_limit_exceeded",
+        "Too many requests. Please slow down and try again shortly.",
+        logging.WARNING,
+    ),
     (
         LLMQuotaExceededError,
         429,
@@ -106,7 +118,8 @@ _RULES: tuple[tuple[type[AgentError], int, str, str, int], ...] = (
         UnsafeSQLError,
         400,
         "unsafe_sql_blocked",
-        "The generated query was not a safe, read-only SELECT statement and was blocked.",
+        "The generated query failed a safety check (not a read-only SELECT, or it "
+        "referenced a table outside the connected database) and was blocked.",
         logging.ERROR,
     ),
     (
@@ -150,15 +163,23 @@ async def handle_agent_error(request: Request, exc: Exception) -> JSONResponse:
                 request.url.path,
                 exc,
             )
-            if isinstance(exc, LLMQuotaExceededError) and exc.retry_after_seconds:
-                return _error_response(
-                    status_code,
-                    code,
-                    message,
-                    headers={"Retry-After": str(exc.retry_after_seconds)},
-                    retry_after_seconds=exc.retry_after_seconds,
-                )
-            return _error_response(status_code, code, message)
+            # Both LLMQuotaExceededError and RateLimitExceededError carry a
+            # retry_after_seconds attribute (RateLimitExceededError also
+            # carries `reason`); read it generically via getattr rather
+            # than isinstance-checking each type here, so a future
+            # AgentError subclass that wants the same "tell the client
+            # when to retry" treatment only has to add the attribute, not
+            # another branch in this function.
+            retry_after = getattr(exc, "retry_after_seconds", None)
+            extra: dict[str, object] = {}
+            headers: dict[str, str] | None = None
+            if retry_after:
+                extra["retry_after_seconds"] = retry_after
+                headers = {"Retry-After": str(retry_after)}
+            reason = getattr(exc, "reason", None)
+            if reason:
+                extra["reason"] = reason
+            return _error_response(status_code, code, message, headers=headers, **extra)
 
     # An AgentError subclass nobody mapped yet: fail safe, and say so in the log.
     logger.error(
