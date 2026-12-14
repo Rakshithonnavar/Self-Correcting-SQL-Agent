@@ -212,7 +212,7 @@ export default function App() {
       </div>
 
       <footer className={styles.footer}>
-        Portfolio project · FastAPI + Gemini + PostgreSQL (Neon) · self-correcting on every query
+         Built to rectify✅ not just run queries!🚀
       </footer>
     </div>
   );

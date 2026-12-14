@@ -62,7 +62,7 @@ export function Header({ connectionStatus, dialect, githubUrl, latencyMs }: Head
       </div>
 
       <div className={styles.badges}>
-        <span className={`${styles.pill} ${styles.envLabel}`}>DEMO DATABASE</span>
+        <span className={`${styles.pill} ${styles.envLabel}`}>NEONDB</span>
         <span className={`${styles.pill} ${styles.readOnlyLabel}`}>READ-ONLY</span>
         <span className={`${styles.pill} ${pillClass}`} role="status">
           <span className={`${styles.dot} ${dotClass}`} aria-hidden="true" />
