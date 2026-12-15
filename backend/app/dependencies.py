@@ -18,7 +18,13 @@ from app.core.schema_cache import SampleValueCache, SchemaStructureCache
 @lru_cache
 def get_llm_client() -> LLMClient:
     settings = get_settings()
-    return GeminiClient(api_key=settings.gemini_api_key, model_name=settings.gemini_model)
+    return GeminiClient(
+        api_key=settings.gemini_api_key,
+        model_name=settings.gemini_model,
+        retry_max_attempts=settings.gemini_retry_max_attempts,
+        retry_base_delay_seconds=settings.gemini_retry_base_delay_seconds,
+        retry_max_delay_seconds=settings.gemini_retry_max_delay_seconds,
+    )
 
 
 @lru_cache

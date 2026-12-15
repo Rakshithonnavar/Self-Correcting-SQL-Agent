@@ -140,6 +140,37 @@ def test_trusts_x_forwarded_for_only_when_settings_say_so(seeded_engine):
     assert third.status_code == 429  # visitor A's own counter is already spent
 
 
+def test_trusts_only_the_rightmost_forwarded_entry_not_the_leftmost(seeded_engine):
+    """Render's own edge proxy is the only hop between the public internet
+    and this app, and it APPENDS the real visitor's address to the right
+    of whatever X-Forwarded-For it received - so the rightmost entry is
+    the one hop we can actually trust. A caller is free to send any
+    fabricated value(s) to the LEFT of that; prepending a different fake
+    "client" IP on every request must NOT grant a fresh rate-limit counter
+    each time, or the limiter would be trivial to bypass entirely."""
+    trusting_settings = Settings(rate_limit_trust_forwarded_for=True)
+    client = _client_with_limit(
+        seeded_engine, per_ip_per_minute=1, settings_overrides=trusting_settings
+    )
+
+    # "9.9.9.9" is the one entry Render's own proxy would have appended -
+    # it's identical on both requests. Everything to its left is a
+    # caller-supplied, unverified prefix, and differs between the two.
+    first = client.post(
+        "/query",
+        json={"question": "first"},
+        headers={"X-Forwarded-For": "1.1.1.1, 9.9.9.9"},
+    )
+    assert first.status_code == 200
+
+    second = client.post(
+        "/query",
+        json={"question": "second, spoofed leftmost entry"},
+        headers={"X-Forwarded-For": "2.2.2.2, 9.9.9.9"},
+    )
+    assert second.status_code == 429  # same real (rightmost) IP, counter already spent
+
+
 def test_ignores_x_forwarded_for_when_not_trusted(seeded_engine):
     untrusting_settings = Settings(rate_limit_trust_forwarded_for=False)
     client = _client_with_limit(

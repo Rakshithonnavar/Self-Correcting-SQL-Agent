@@ -142,13 +142,24 @@ def _client_ip(request: Request, settings: Settings) -> str:
     setting's own docstring in app/config.py for why this must stay off
     unless the deployment genuinely guarantees the header is real) -
     otherwise, falls back to the raw TCP peer address FastAPI itself saw,
-    which a caller cannot forge over the network."""
+    which a caller cannot forge over the network.
+
+    When trusted, this reads the RIGHTMOST entry of X-Forwarded-For, not
+    the leftmost. The header reads "client, proxy1, proxy2, ..." where
+    each hop APPENDS the address it saw the request come from; Render's
+    own edge proxy is the only hop between the public internet and this
+    process, so the entry IT appended - the last one - is the one hop we
+    can actually trust, and it names the real visitor. Any entries to its
+    left are exactly as trustworthy as a Host header: whatever the
+    original caller typed, including a fabricated "client" segment aimed
+    at making every request look like a different IP to dodge the
+    limiter entirely. Only a single trusted hop is assumed here (true for
+    this deployment); a chain of several trusted proxies would need to
+    count further back from the right, not switch to the left."""
     if settings.rate_limit_trust_forwarded_for:
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded:
-            # The header can read "client, proxy1, proxy2" when several
-            # hops added to it; the leftmost entry is the original client.
-            return forwarded.split(",")[0].strip()
+            return forwarded.split(",")[-1].strip()
     return request.client.host if request.client else "unknown"
 
 

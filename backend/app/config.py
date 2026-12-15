@@ -28,6 +28,20 @@ class Settings(BaseSettings):
     # key can use, and override via GEMINI_MODEL in .env if needed.
     gemini_model: str = "gemini-2.5-flash"
 
+    # Step 12: bounded retry with backoff around a Gemini call, for a
+    # TRANSIENT provider failure only (503/504/408, a connection timeout,
+    # or an unreachable host - see app.core.llm_client.LLMUnavailableError
+    # and the retry loop in GeminiClient.generate()). This is unrelated to
+    # app.core.correction_loop's self-correction retries, which handle a
+    # SQL query that failed for a reason fixable by changing the SQL - a
+    # provider outage can't be fixed by rewriting the query, so it isn't
+    # routed through that loop at all. gemini_retry_max_attempts counts
+    # the FIRST try, so 3 means up to 2 retries after an initial failure;
+    # set it to 1 to disable retrying entirely.
+    gemini_retry_max_attempts: int = 3
+    gemini_retry_base_delay_seconds: float = 0.5
+    gemini_retry_max_delay_seconds: float = 4.0
+
     # Database: sqlite:///./sql_agent.db locally, postgresql+psycopg2://... in prod (Neon)
     database_url: str = "sqlite:///./sql_agent.db"
 

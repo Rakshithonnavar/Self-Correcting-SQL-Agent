@@ -159,7 +159,10 @@ def test_gemini_client_translates_timeout_to_unavailable(mock_client_cls):
     mock_client.models.generate_content.side_effect = httpx.TimeoutException("timed out")
     mock_client_cls.return_value = mock_client
 
-    client = GeminiClient(api_key="fake-key", model_name="gemini-2.5-flash")
+    # retry_max_attempts=1: this test is about error TRANSLATION, not the
+    # Step 12 retry loop (covered in its own section below) - without this,
+    # the real default of 3 attempts would make this test sleep for real.
+    client = GeminiClient(api_key="fake-key", model_name="gemini-2.5-flash", retry_max_attempts=1)
     with pytest.raises(LLMUnavailableError, match="timed out"):
         client.generate("question")
 
@@ -170,9 +173,135 @@ def test_gemini_client_translates_transport_error_to_unavailable(mock_client_cls
     mock_client.models.generate_content.side_effect = httpx.ConnectError("connection refused")
     mock_client_cls.return_value = mock_client
 
-    client = GeminiClient(api_key="fake-key", model_name="gemini-2.5-flash")
+    client = GeminiClient(api_key="fake-key", model_name="gemini-2.5-flash", retry_max_attempts=1)
     with pytest.raises(LLMUnavailableError, match="Could not reach"):
         client.generate("question")
+
+
+# --- Step 12: bounded retry with backoff on transient failures --------------
+
+
+def _no_sleep_calls() -> list[float]:
+    """Returns the list a fake `sleep` callable will append its delays to -
+    named for what it proves: the test never actually slept."""
+    return []
+
+
+@patch("google.genai.Client")
+def test_retries_a_timeout_and_succeeds_on_the_second_attempt(mock_client_cls):
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = [
+        httpx.TimeoutException("timed out"),
+        MagicMock(text="SELECT 1"),
+    ]
+    mock_client_cls.return_value = mock_client
+    sleeps = _no_sleep_calls()
+
+    client = GeminiClient(
+        api_key="fake-key",
+        model_name="gemini-2.5-flash",
+        retry_max_attempts=3,
+        sleep=sleeps.append,
+    )
+    result = client.generate("question")
+
+    assert result == "SELECT 1"
+    assert mock_client.models.generate_content.call_count == 2
+    assert sleeps == [0.5]  # one backoff sleep, between attempt 1 and 2
+
+
+@patch("google.genai.Client")
+def test_gives_up_after_max_attempts_and_raises_the_last_error(mock_client_cls):
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = httpx.TimeoutException("timed out")
+    mock_client_cls.return_value = mock_client
+    sleeps = _no_sleep_calls()
+
+    client = GeminiClient(
+        api_key="fake-key",
+        model_name="gemini-2.5-flash",
+        retry_max_attempts=3,
+        sleep=sleeps.append,
+    )
+    with pytest.raises(LLMUnavailableError, match="timed out"):
+        client.generate("question")
+
+    assert mock_client.models.generate_content.call_count == 3
+    assert sleeps == [0.5, 1.0]  # a sleep BETWEEN attempts, none after the last failure
+
+
+@patch("google.genai.Client")
+def test_backoff_delay_doubles_and_is_capped(mock_client_cls):
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = httpx.TimeoutException("down")
+    mock_client_cls.return_value = mock_client
+    sleeps = _no_sleep_calls()
+
+    client = GeminiClient(
+        api_key="fake-key",
+        model_name="gemini-2.5-flash",
+        retry_max_attempts=5,
+        retry_base_delay_seconds=1.0,
+        retry_max_delay_seconds=3.0,
+        sleep=sleeps.append,
+    )
+    with pytest.raises(LLMUnavailableError):
+        client.generate("question")
+
+    assert sleeps == [1.0, 2.0, 3.0, 3.0]  # 1, 2, 4->capped at 3, 8->capped at 3
+
+
+@patch("google.genai.Client")
+def test_quota_exceeded_is_never_retried(mock_client_cls):
+    """429 is a permanent-for-this-request condition the SDK already gives
+    a retry_after hint for - retrying it internally, on top of that, would
+    just waste a second call against the same exhausted quota."""
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = _make_api_error(429, _quota_payload())
+    mock_client_cls.return_value = mock_client
+    sleeps = _no_sleep_calls()
+
+    client = GeminiClient(
+        api_key="fake-key", model_name="gemini-2.5-flash", retry_max_attempts=3, sleep=sleeps.append
+    )
+    with pytest.raises(LLMQuotaExceededError):
+        client.generate("question")
+
+    assert mock_client.models.generate_content.call_count == 1
+    assert sleeps == []
+
+
+@patch("google.genai.Client")
+def test_empty_response_is_never_retried(mock_client_cls):
+    """A blank response is the model's own output, not a transient
+    provider failure - asking again with the exact same prompt is no more
+    likely to get a non-empty answer, so this fails on the first try."""
+    mock_client = MagicMock()
+    mock_client.models.generate_content.return_value = MagicMock(text="")
+    mock_client_cls.return_value = mock_client
+    sleeps = _no_sleep_calls()
+
+    client = GeminiClient(
+        api_key="fake-key", model_name="gemini-2.5-flash", retry_max_attempts=3, sleep=sleeps.append
+    )
+    with pytest.raises(LLMEmptyResponseError):
+        client.generate("question")
+
+    assert mock_client.models.generate_content.call_count == 1
+    assert sleeps == []
+
+
+@patch("google.genai.Client")
+def test_retry_max_attempts_of_one_disables_retrying(mock_client_cls):
+    """retry_max_attempts=1 is the documented way to turn retrying off
+    entirely - must not be rejected as invalid (0 or negative are)."""
+    client = GeminiClient(api_key="fake-key", model_name="gemini-2.5-flash", retry_max_attempts=1)
+    assert client is not None  # construction alone must not raise
+
+
+def test_rejects_a_zero_or_negative_retry_max_attempts():
+    with pytest.raises(ValueError, match="at least 1"):
+        GeminiClient(api_key="fake-key", model_name="gemini-2.5-flash", retry_max_attempts=0)
 
 
 # --- FakeLLMClient -----------------------------------------------------------
