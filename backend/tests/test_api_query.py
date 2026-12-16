@@ -297,6 +297,43 @@ def test_query_endpoint_reports_zero_rows_as_false_when_rows_exist(client):
     assert response.json()["zero_rows"] is False
 
 
+def test_query_endpoint_reports_all_null_for_an_aggregate_over_no_matching_rows(client):
+    """SUM() over zero matching rows returns ONE row with a NULL value,
+    not zero rows - zero_rows must be False here, and all_null must be
+    True, confirming Step 6's result-validation check actually catches
+    the case zero_rows can't."""
+    test_client, fake_llm = client
+    fake_llm._response = "SELECT SUM(id) AS total FROM assets WHERE id = 999999"
+
+    response = test_client.post("/query", json={"question": "total id of nonexistent assets"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["row_count"] == 1
+    assert body["zero_rows"] is False
+    assert body["all_null"] is True
+
+
+def test_query_endpoint_reports_all_null_as_false_for_a_real_aggregate_result(client):
+    test_client, fake_llm = client
+    fake_llm._response = "SELECT SUM(id) AS total FROM assets"
+
+    response = test_client.post("/query", json={"question": "total id of all assets"})
+
+    assert response.json()["all_null"] is False
+
+
+def test_query_endpoint_reports_all_null_as_false_on_a_genuinely_empty_result(client):
+    test_client, fake_llm = client
+    fake_llm._response = "SELECT * FROM assets WHERE id = 999999"
+
+    response = test_client.post("/query", json={"question": "find a nonexistent asset"})
+
+    body = response.json()
+    assert body["zero_rows"] is True
+    assert body["all_null"] is False  # a genuinely empty result is not the same as all-NULL rows
+
+
 # --- Step 9 Phase 2: execution trace, built from real measurements -------
 
 

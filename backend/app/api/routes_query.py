@@ -93,6 +93,16 @@ themselves are deliberately excluded. `duration_ms` reuses
 trace.total_duration_ms rather than re-measuring, so the audit record and
 the trace the user sees always agree on how long the request took.
 
+Step 6 (result validation follow-up) adds `all_null` to the response: True
+when the query succeeded, returned at least one row, and every value in
+every row was SQL NULL - the case where an aggregate (SUM/AVG/MIN/MAX)
+ran over zero matching rows and SQL's own semantics made that a NULL, not
+a missing row, so `zero_rows` (row_count == 0) can't catch it. See
+app.core.result_validation's module docstring for why this is the only
+kind of result validation added, and why it's deliberately NOT retried or
+treated as a failure - same spirit as `zero_rows`, purely for the
+caller's transparency.
+
 Step 11 adds rate limiting ahead of everything else in this file: the
 `dependencies=[Depends(enforce_query_rate_limit)]` below runs before
 run_query()'s own body, so a caller over any of app.core.rate_limiter's
@@ -121,6 +131,7 @@ from app.core.correction_loop import CorrectionAttempt, generate_and_execute_wit
 from app.core.errors import EmptySchemaError, RateLimitExceededError
 from app.core.llm_client import LLMClient
 from app.core.rate_limiter import QueryRateLimiter
+from app.core.result_validation import result_is_all_null
 from app.core.schema_cache import SampleValueCache, SchemaStructureCache
 from app.core.schema_introspector import get_schema_snapshot_cached, populate_sample_values_cached
 from app.core.schema_selector import select_relevant_tables
@@ -236,6 +247,7 @@ class QueryResponse(BaseModel):
     attempts: int = 1
     truncated: bool = False
     zero_rows: bool = False
+    all_null: bool = False
     trace: ExecutionTrace
 
 
@@ -373,5 +385,6 @@ def run_query(
         attempts=outcome.attempt_count,
         truncated=outcome.truncated,
         zero_rows=outcome.result.row_count == 0,
+        all_null=result_is_all_null(outcome.result),
         trace=trace,
     )
