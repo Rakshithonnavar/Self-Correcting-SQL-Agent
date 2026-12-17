@@ -12,6 +12,15 @@ interface HeaderProps {
    * when an actual check has returned one; omitted entirely otherwise,
    * never a placeholder number. */
   latencyMs?: number | null;
+  /** The real, connected database's name (hooks/useDatabaseHealth.ts,
+   * sourced from GET /health/db's `database` field — never a raw
+   * connection string, so it can never carry a credential). Replaces a
+   * previous hardcoded "DEMO DATABASE" label: whatever database this
+   * deployment is actually pointed at — the project's own demo database,
+   * or someone else's, if this app is ever pointed at a different
+   * DATABASE_URL — is what gets shown. Falls back to a neutral "DATABASE"
+   * label (never a fabricated name) while this hasn't resolved yet. */
+  databaseName?: string | null;
 }
 
 const STATUS_COPY: Record<ConnectionStatus, string> = {
@@ -27,9 +36,18 @@ const STATUS_COPY: Record<ConnectionStatus, string> = {
  * the live GET /health/db poll (hooks/useDatabaseHealth.ts) so the pill
  * keeps reflecting reality if the database drops afterward, rather than
  * staying frozen on whatever the first load happened to see. The
- * latency, when shown, is this same poll's real round-trip time.
+ * latency, when shown, is this same poll's real round-trip time. The
+ * database-name pill is this same poll's real `database` field too —
+ * never a hardcoded project name — so this header looks correct for
+ * whatever database a given deployment is actually pointed at.
  */
-export function Header({ connectionStatus, dialect, githubUrl, latencyMs }: HeaderProps) {
+export function Header({
+  connectionStatus,
+  dialect,
+  githubUrl,
+  latencyMs,
+  databaseName,
+}: HeaderProps) {
   const pillClass =
     connectionStatus === "connected"
       ? styles.pillConnected
@@ -45,7 +63,7 @@ export function Header({ connectionStatus, dialect, githubUrl, latencyMs }: Head
 
   const label =
     connectionStatus === "connected" && dialect
-      ? `Connected · ${dialect === "postgres" || dialect === "postgresql" ? "PostgreSQL" : dialect}` +
+      ? `Connected · ${dialect === "postgres" ? "PostgreSQL" : dialect}` +
         (typeof latencyMs === "number" ? ` · ${Math.round(latencyMs)} ms` : "")
       : STATUS_COPY[connectionStatus];
 
@@ -62,7 +80,9 @@ export function Header({ connectionStatus, dialect, githubUrl, latencyMs }: Head
       </div>
 
       <div className={styles.badges}>
-        <span className={`${styles.pill} ${styles.envLabel}`}>NEONDB</span>
+        <span className={`${styles.pill} ${styles.envLabel}`}>
+          {databaseName ? databaseName.toUpperCase() : "DATABASE"}
+        </span>
         <span className={`${styles.pill} ${styles.readOnlyLabel}`}>READ-ONLY</span>
         <span className={`${styles.pill} ${pillClass}`} role="status">
           <span className={`${styles.dot} ${dotClass}`} aria-hidden="true" />

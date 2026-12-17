@@ -10,6 +10,17 @@ export interface UseDatabaseHealthResult {
    * reachable on the last check. Never estimated or carried over from a
    * stale check. */
   latencyMs: number | null;
+  /** The real database name the backend is configured against (GET
+   * /health/db's `database` field, read off the connection's own URL —
+   * see api/types.ts's DatabaseHealth docstring). Unlike latencyMs, this
+   * is a static configuration fact rather than a live measurement, so it
+   * is kept from the last response that actually returned one (connected
+   * or not) instead of being cleared on every poll - a transient
+   * connectivity error doesn't make the configured database's name any
+   * less true. Only a request that never got a response at all (the
+   * backend itself unreachable) leaves it unchanged; it starts out null
+   * before the first response ever arrives. */
+  databaseName: string | null;
   error: string | null;
 }
 
@@ -46,6 +57,7 @@ export function useDatabaseHealth(
 ): UseDatabaseHealthResult {
   const [status, setStatus] = useState<DatabaseHealthStatus>("connecting");
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
+  const [databaseName, setDatabaseName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -61,6 +73,12 @@ export function useDatabaseHealth(
       try {
         const health = await getDatabaseHealth(controller.signal);
         if (cancelled) return;
+
+        // The database name is a configuration fact, not a liveness
+        // measurement - the backend reports it whether or not this
+        // particular check could reach the database, so it's recorded
+        // either way rather than only on the "connected" branch below.
+        setDatabaseName(health.database);
 
         if (health.connected) {
           setStatus("connected");
@@ -94,5 +112,5 @@ export function useDatabaseHealth(
     };
   }, [pollIntervalMs]);
 
-  return { status, latencyMs, error };
+  return { status, latencyMs, databaseName, error };
 }

@@ -46,6 +46,7 @@ describe("useDatabaseHealth", () => {
 
     await waitFor(() => expect(result.current.status).toBe("connected"));
     expect(result.current.latencyMs).toBe(42);
+    expect(result.current.databaseName).toBe("neondb");
     expect(result.current.error).toBeNull();
   });
 
@@ -59,6 +60,15 @@ describe("useDatabaseHealth", () => {
     expect(result.current.error).toBe("Could not connect to the database.");
   });
 
+  it("still reports the configured database name on a failed check - it's a config fact, not a liveness measurement", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(DISCONNECTED_BODY)));
+
+    const { result } = renderHook(() => useDatabaseHealth(15_000));
+
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.databaseName).toBe("neondb");
+  });
+
   it("reports an error when the request itself fails (backend/network unreachable)", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
 
@@ -66,6 +76,41 @@ describe("useDatabaseHealth", () => {
 
     await waitFor(() => expect(result.current.status).toBe("error"));
     expect(result.current.latencyMs).toBeNull();
+  });
+
+  it("never fabricates a database name when no response has ever arrived", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+
+    const { result } = renderHook(() => useDatabaseHealth(15_000));
+    expect(result.current.databaseName).toBeNull();
+  });
+
+  it("keeps the last-known database name across a request that never got a response at all", async () => {
+    vi.useFakeTimers();
+    let call = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        call += 1;
+        if (call === 1) return Promise.resolve(jsonResponse(CONNECTED_BODY));
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }),
+    );
+
+    const { result } = renderHook(() => useDatabaseHealth(1_000));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0); // call 1: connected, records the name
+    });
+    expect(result.current.databaseName).toBe("neondb");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000); // call 2: the backend itself is unreachable
+    });
+    expect(result.current.status).toBe("error");
+    // The name came from config, not this failed liveness check, so a
+    // request that never got a response at all doesn't erase it.
+    expect(result.current.databaseName).toBe("neondb");
   });
 
   it("polls again after the interval elapses and reflects a changed status", async () => {

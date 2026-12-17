@@ -47,8 +47,9 @@ for local development (see `backend/app/config.py`).
 - Results table: sortable columns, CSV export, sticky header, truncated/zero-rows indicators.
 - Schema explorer: real tables/columns/types/foreign keys from `GET /schema` — expandable, filterable.
 - Suggested questions, grouped by category.
-- Header with a live connection status pill (reflects the real `GET /schema` outcome), plus
-  honest DEMO DATABASE and READ-ONLY badges.
+- Header with a live connection status pill (reflects the real `GET /schema` outcome), plus a
+  dynamic database-name badge (the real connected database's name, from `GET /health/db`) and a
+  READ-ONLY badge.
 - Full responsive layout (desktop/tablet/mobile), loading/empty/error states, accessible labels
   and focus states throughout.
 

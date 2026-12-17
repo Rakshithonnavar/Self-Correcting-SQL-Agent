@@ -63,7 +63,7 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const questionInputRef = useRef<HTMLTextAreaElement>(null);
   const isNarrowViewport = useMediaQuery(SIDEBAR_DRAWER_BREAKPOINT);
-  const { status: dbHealthStatus, latencyMs } = useDatabaseHealth();
+  const { status: dbHealthStatus, latencyMs, databaseName } = useDatabaseHealth();
 
   // The initial "connecting"/"connected" read comes from the one-shot
   // GET /schema fetch (useSchema) — the page's very first signal that a
@@ -125,6 +125,7 @@ export default function App() {
         dialect={schema?.dialect ?? null}
         githubUrl={GITHUB_URL}
         latencyMs={connectionStatus === "connected" ? latencyMs : null}
+        databaseName={databaseName}
       />
 
       <div className={styles.body}>
@@ -212,7 +213,7 @@ export default function App() {
       </div>
 
       <footer className={styles.footer}>
-         Built to rectify✅ not just run queries!🚀
+        Portfolio project · FastAPI + Gemini + PostgreSQL (Neon) · self-correcting on every query
       </footer>
     </div>
   );
