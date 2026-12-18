@@ -29,7 +29,7 @@ import { useSchema } from "./hooks/useSchema";
  * both files together instead of silently drifting apart. */
 const SIDEBAR_DRAWER_BREAKPOINT = "(max-width: 860px)";
 
-const GITHUB_URL = "https://github.com/";
+const GITHUB_URL = "https://github.com/Rakshithonnavar/Self-Correcting-SQL-Agent";
 
 const SUGGESTED_CATEGORIES: SuggestedCategory[] = [
   {
@@ -213,7 +213,7 @@ export default function App() {
       </div>
 
       <footer className={styles.footer}>
-        Portfolio project · FastAPI + Gemini + PostgreSQL (Neon) · self-correcting on every query
+         Built to rectify✅not just run queries🚀
       </footer>
     </div>
   );
