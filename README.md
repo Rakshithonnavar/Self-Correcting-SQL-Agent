@@ -4,9 +4,10 @@
 
 SQLPilot is a self-correcting natural-language-to-SQL agent: it turns an English question into SQL, executes it against a live database, and — if the query fails or the model got something wrong — diagnoses the failure and retries automatically, up to a bounded number of attempts. Every stage is measured, every guardrail decision is logged, and nothing shown to the user is simulated or hardcoded.
 
-It was built as a portfolio project to demonstrate agent design, testing discipline, and production-mindedness — not just "call an LLM and hope." If you're a recruiter skimming this, the short version is at the bottom. If you're a developer, welcome — this repo is built to be easy to run, easy to read, and easy to extend.
+<!-- It was built as a portfolio project to demonstrate agent design, testing discipline, and production-mindedness — not just "call an LLM and hope." If you're a recruiter skimming this, the short version is at the bottom.  -->
+If you're a developer, welcome — this repo is built to be easy to run, easy to read, and easy to extend.
 
-**[Live demo →](https://frontend-gamma-seven-88.vercel.app/)**
+**[LIVE DEMO →](https://frontend-gamma-seven-88.vercel.app/)**
 *(Backend is on Render's free tier and spins down after inactivity — the first request after a quiet period can take 30–50s to wake it up. This is a free-tier characteristic, not a bug; see Known Limitations.)*
 
 ---
@@ -16,7 +17,7 @@ It was built as a portfolio project to demonstrate agent design, testing discipl
 Most "ask your database a question" demos stop at "generate SQL and hope it runs." Real usage immediately breaks that:
 
 - The model picks a column that doesn't exist, or writes SQL the dialect doesn't support.
-- A query returns technically-correct-but-misleading results (e.g. an aggregate over zero matching rows silently returns `NULL`, not an error).
+- A query returns technically correct but misleading results (e.g. an aggregate over zero matching rows silently returns `NULL`, not an error).
 - A well-meaning model occasionally writes something it shouldn't be allowed to run.
 - A free-tier LLM provider has a bad five seconds.
 - The same question costs nothing to ask once, but ten thousand times is a real bill.
@@ -66,7 +67,7 @@ SQLPilot is built around handling each of those honestly, as a visible part of t
                                    fed back to the model
 ```
 
-The agent never sees or assumes a fixed schema: every table, column, type, and foreign key relationship shown to the model and the UI comes from live introspection against whatever database is actually connected (`information_schema` via SQLAlchemy). Point it at a different `DATABASE_URL` and it adapts — no code change, no hardcoded table name anywhere in the core agent.
+The agent never sees or assumes a fixed schema: every table, column, type, and foreign key relationship shown to the model and the UI comes from live introspection against whatever database is actually connected (`information_schema` via SQLAlchemy). Point it at a different `DATABASE_URL`, and it adapts — no code change, no hardcoded table name anywhere in the core agent.
 
 ## Features
 
@@ -94,7 +95,7 @@ The agent never sees or assumes a fixed schema: every table, column, type, and f
 - A live connection-health pill and a dynamic database-name badge — both sourced from a real health check against the connected database, never a hardcoded label
 - Fully responsive, accessible, loading/empty/error states throughout
 
-**Eval harness**
+**Evaluation harness**
 - A hand-checked dataset of question → reference-SQL pairs across count, filter, join, group-by, edge-case (e.g. filtering on a value absent from the data), and null-handling categories
 - A CLI runner that scores the live agent against the dataset and reports pass rate and average attempts-to-success
 
@@ -129,7 +130,7 @@ cp .env.example .env   # then fill in GEMINI_API_KEY at minimum
 uvicorn app.main:app --reload --port 8000
 ```
 
-By default this runs against a local SQLite file, auto-seeded with a synthetic "AppSec Testing & Vulnerability Tracker" dataset (8 tables: users, assets, test_cases, test_runs, defects, scans, vulnerabilities, scan_findings) — see `backend/app/db/seed_data.py`. Point `DATABASE_URL` at any Postgres/SQLite database instead and the agent introspects that one; no code changes needed.
+By default, this runs against a local SQLite file, auto-seeded with a synthetic "AppSec Testing & Vulnerability Tracker" dataset (8 tables: users, assets, test_cases, test_runs, defects, scans, vulnerabilities, scan_findings) — see `backend/app/db/seed_data.py`. Point `DATABASE_URL` at any Postgres/SQLite database instead and the agent introspects that one; no code changes needed.
 
 Run the tests:
 ```bash
