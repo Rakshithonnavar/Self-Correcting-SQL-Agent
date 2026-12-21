@@ -225,4 +225,4 @@ This project demonstrates:
 - **Testing discipline**: 323 backend tests and 81 frontend tests, an eval harness that scores the agent's real-world accuracy, ruff/mypy/ESLint all clean
 - **Production thinking**: structured audit logging, a fully-measured execution trace, honest handling of ambiguous results, and a documented, deliberate list of what's out of scope rather than silently missing
 
-Everything above is live at the demo link — not a mockup.
+Everything above is live at the demo link — not a mockup!
