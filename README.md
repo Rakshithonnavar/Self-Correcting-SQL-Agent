@@ -217,7 +217,7 @@ Issues and PRs are welcome. A few things that would genuinely help:
 
 Please keep the two standing design rules in mind: the agent core must stay schema-agnostic (no hardcoded table/column names outside `app/db` and `app/eval`), and nothing shown to a user should ever be simulated, guessed, or hardcoded where a real measurement is possible.
 
-Everything above is live at the demo link — not a mockup!
+Everything above is live at the demo link — not a mockup:)
 <!-- ## For recruiters
 
 This project demonstrates: -->
