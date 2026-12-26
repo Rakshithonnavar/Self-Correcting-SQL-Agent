@@ -224,5 +224,5 @@ This project demonstrates:
 - **Agent design**: a bounded, observable self-correction loop — not an open-ended retry, and not a black box
 - **Security-mindedness**: a real SQL parser for safety checks (not a regex), a found-and-fixed IP-spoofing vulnerability in the rate limiter (see git history), and rate limiting designed around actual cost exposure
 - **Testing discipline**: 323 backend tests and 81 frontend tests, an eval harness that scores the agent's real-world accuracy, ruff/mypy/ESLint all clean
-- **Production thinking**: structured audit logging, a fully measured execution trace, honest handling of ambiguous results, and a documented, deliberate list of what's out of scope rather than silently missing
+- **Production thinking**: structured audit logging, a fully measured execution trace, honest handling of ambiguous results, and a documented, deliberate list of what's out of scope rather than silently missing.
 
